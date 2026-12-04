@@ -1,0 +1,55 @@
+# tree<TAB>repo-relative path<TAB>expected scope.
+# A path ending in / is a folder. Anything else is a file. An empty scope is repo level.
+tree	README.md	
+tree	package.json	
+tree	pnpm-workspace.yaml	
+tree	apps/web/src/index.ts	apps/web
+tree	apps/web/src/missing.ts	apps/web
+tree	apps/web/gone/	apps/web
+tree	apps/web/	apps/web
+tree	apps/web	
+tree	apps/web/cdk/	apps/web
+tree	apps/web/cdk/stack.ts	apps/web
+tree	apps/web/cdk/package.json	apps/web
+tree	./apps/web/src/index.ts	apps/web
+tree	apps\web\cdk\stack.ts	apps/web
+tree	apps/web/../../secret	
+tree	libs/util/	libs/util
+tree	libs/util/util.go	libs/util
+tree	libs/util/go.mod	libs/util
+tree	tools/	
+tree	tools/run.sh	
+tree	node_modules/left-pad/package.json	
+tree	node_modules/left-pad/index.js	
+tree	apps/web/node_modules/pkg/index.js	apps/web
+tree	apps/web/dist/bundle.js	apps/web
+tree	apps/web/build/out.js	apps/web
+tree	vendor/pkg/package.json	
+tree	libs/util/target/lib.a	libs/util
+tree	apps/web/.git/config	apps/web
+tree	apps/web/.venv/package.json	apps/web
+tree	libs/util/__pycache__/util.pyc	libs/util
+tree	apps/decoy/readme.txt	
+tree	apps/decoy/package.json/	
+tree	apps/decoy/package.json/keep.txt	
+tree-single	README.md	
+tree-single	package.json	
+tree-single	Cargo.toml	
+tree-single	apps/web/package.json	
+tree-single	apps/web/	
+tree-single	apps/web/src/index.ts	
+tree-workspaces	README.md	
+tree-workspaces	package.json	
+tree-workspaces	apps/web/	apps/web
+tree-workspaces	apps/web/src/index.ts	apps/web
+tree-workspaces	tools/run.sh	
+tree-cargo	README.md	
+tree-cargo	Cargo.toml	
+tree-cargo	crates/util/	crates/util
+tree-cargo	crates/util/Cargo.toml	crates/util
+tree-cargo	crates/util/src/lib.rs	crates/util
+tree-empty-workspaces	README.md	
+tree-empty-workspaces	package.json	
+tree-empty-workspaces	apps/web/	
+tree-empty-workspaces	apps/web/src/missing.ts	
+tree-empty-workspaces	apps/web/src/index.ts	

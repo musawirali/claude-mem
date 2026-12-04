@@ -1,0 +1,21 @@
+# remote url<TAB>expected key. An empty key means the URL does not name a repo.
+# https, ssh, scp-style, .git, trailing slash, uppercase, and invalid names.
+https://github.com/example-org/example-repo.git	example-repo
+https://github.com/example-org/example-repo	example-repo
+https://github.com/example-org/example-repo/	example-repo
+https://github.com/example-org/example-repo.git/	example-repo
+https://github.com/example-org/Example-Repo.git	example-repo
+https://github.com/example-org/EXAMPLE-REPO.GIT	example-repo
+https://code.example.com/example-org/Widget	widget
+git@github.com:example-org/example-repo.git	example-repo
+git@github.com:example-org/Example-Repo	example-repo
+git@github.com:example-org/Repo.GIT	repo
+git@github.com:example-repo.git	example-repo
+ssh://git@github.com/example-org/example-repo.git	example-repo
+ssh://git@github.com:22/example-org/example-repo.git	example-repo
+ssh://git@git.example.com/example-org/MyLib.GIT/	mylib
+https://github.com/example-org/My Repo.git	
+https://github.com/example-org/..	
+https://github.com/example-org/.	
+https://github.com/example-org/foo@bar.git	
+	

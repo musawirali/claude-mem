@@ -1,0 +1,14 @@
+{
+  "name": "claude-mem",
+  "description": "A personal memory vault for Claude Code, and a reviewer for other people's PRs that checks them for what you've raised in your past reviews.",
+  "owner": {
+    "name": "claude-mem"
+  },
+  "plugins": [
+    {
+      "name": "vault",
+      "source": "./plugin",
+      "description": "Personal Markdown memory vault distilled from Claude Code sessions, and a reviewer for other people's PRs that checks them for what you've raised in your past reviews."
+    }
+  ]
+}

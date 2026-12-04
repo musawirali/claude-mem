@@ -1,0 +1,6 @@
+node_modules/
+# Identity fixtures commit fake node_modules trees so scope rules can see them.
+!test/fixtures/project-identity/tree/**/node_modules/
+!test/fixtures/project-identity/tree/**/node_modules/**
+*.tsbuildinfo
+.cursor/

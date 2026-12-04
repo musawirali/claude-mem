@@ -1,0 +1,20 @@
+{
+  "name": "vault",
+  "version": "0.1.0",
+  "description": "Personal Markdown memory vault distilled from Claude Code sessions, and a reviewer for other people's PRs that checks them for what you've raised in your past reviews.",
+  "license": "MIT",
+  "userConfig": {
+    "vault_dir": {
+      "type": "directory",
+      "title": "Vault folder",
+      "description": "Folder for your Markdown memory vault. Existing notes are kept.",
+      "default": "~/.claude/vault"
+    },
+    "github_org": {
+      "type": "string",
+      "title": "GitHub organization",
+      "description": "Only read pull requests in this GitHub organization. Leave empty for every repository you can see.",
+      "default": ""
+    }
+  }
+}

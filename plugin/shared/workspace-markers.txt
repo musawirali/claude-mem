@@ -1,0 +1,9 @@
+# Workspace markers. A repo whose root has one of these files is a monorepo.
+# One file name per line. A line starting with # is a comment.
+# CONTRACTS §9b. The hooks and the harvester read this same file.
+pnpm-workspace.yaml
+nx.json
+turbo.json
+lerna.json
+rush.json
+go.work

@@ -1,0 +1,16 @@
+# Project manifests. The outermost folder that directly contains one is a scope.
+# One file name per line. A line starting with # is a comment.
+# CONTRACTS §9b. The hooks and the harvester read this same file.
+package.json
+project.json
+go.mod
+Cargo.toml
+pyproject.toml
+setup.py
+pom.xml
+build.gradle
+build.gradle.kts
+composer.json
+Gemfile
+mix.exs
+Package.swift
