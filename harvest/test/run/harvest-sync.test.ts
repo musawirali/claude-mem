@@ -130,8 +130,8 @@ describe("harvest sync", () => {
       expect(first.changed).toEqual(["acme/widget#12"])
       expect(first.skipped).toBe(1)
       expect(first.since).toBe("2026-11-01T00:00:00Z")
-      const notePath = join(vault, "20-Projects/widget/reviews/widget-pr-12.md")
-      const harvested = join(state, "harvest/widget-12.json")
+      const notePath = join(vault, "20-Projects/acme/widget/reviews/acme--widget-pr-12.md")
+      const harvested = join(state, "harvest/acme/widget-12.json")
       expect(readFileSync(notePath, "utf8").includes("author:")).toBe(false)
       expect(readFileSync(harvested, "utf8").includes("\"who\":\"me\"")).toBe(true)
       writeFileSync(notePath, `${readFileSync(notePath, "utf8")}My brief stays.\n`)
@@ -146,7 +146,7 @@ describe("harvest sync", () => {
   test("--pr updates the hash and leaves lastSyncedAt and retry alone", async () => {
     const { vault, state } = dirs()
     const stateFile = join(state, "review-sync.json")
-    writeFileSync(stateFile, '{"lastSyncedAt":"2026-10-01T00:00:00Z","login":"ada","retry":{"acme/widget#9":1},"hashes":{}}\n')
+    writeFileSync(stateFile, '{"layout":2,"lastSyncedAt":"2026-10-01T00:00:00Z","login":"ada","retry":{"acme/widget#9":1},"hashes":{}}\n')
     try {
       await runHarvest(config(vault, state, { owner: "acme", repo: "widget", number: 12 }), client())
       const saved = readState(readFileSync(stateFile, "utf8"))

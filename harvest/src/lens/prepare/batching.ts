@@ -1,4 +1,4 @@
-import { repoKey } from "../../identity/repo-key.ts"
+import { parseProjectKey } from "../../identity/project-key.ts"
 import { BATCH_IN_SUFFIX, BATCH_OUT_SUFFIX } from "../constants.ts"
 import type { PreparedPr } from "./prepared-pr.ts"
 
@@ -7,11 +7,13 @@ export const byActivity = (left: PreparedPr, right: PreparedPr): number =>
   left.entry.lastActivity.localeCompare(right.entry.lastActivity) || left.entry.pr - right.entry.pr
 
 /**
- * Batch index encoded in `<key>-<k>.in.json` or `.out.json`.
- * The key may contain hyphens, so the index is only the final numeric segment.
+ * Batch index encoded in `<repo>-<k>.in.json` or `.out.json`.
+ * `project` is `<owner>/<repo>`. The index is only the final numeric segment.
  */
-export const batchIndex = (name: string, repo: string): number | undefined => {
-  const prefix = `${repoKey(repo)}-`
+export const batchIndex = (name: string, project: string): number | undefined => {
+  const repo = parseProjectKey(project)?.repo
+  if (repo === undefined) return undefined
+  const prefix = `${repo}-`
   if (!name.startsWith(prefix)) {
     return undefined
   }

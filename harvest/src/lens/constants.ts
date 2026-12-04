@@ -167,5 +167,12 @@ export const ATTEMPTS_FILE = "attempts.json"
 
 /**
  * One path segment. `.` and `..` are excluded so a repo cannot escape `20-Projects/`.
+ * Harvested JSON keeps GitHub's casing, so `A–Z` is allowed here.
  */
 export const SAFE_REPO_PATTERN = /^(?!\.{1,2}$)[A-Za-z0-9._-]+$/u
+
+/**
+ * A lowercase `<owner>/<repo>` project key. Neither half is `.` or `..`.
+ * This is the `repo` field on a lens, a batch, and a classifier file.
+ */
+export const SAFE_PROJECT_PATTERN = /^(?!\.{1,2}\/)(?!.*\/\.{1,2}$)[a-z0-9._-]+\/[a-z0-9._-]+$/u

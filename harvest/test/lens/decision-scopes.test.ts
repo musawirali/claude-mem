@@ -25,7 +25,7 @@ const layout: RepoLayout = {
 
 /** One classifier file. */
 const output = (prs: ClassifierOutput["prs"]): ClassifierOutput => ({
-  repo: "example-repo",
+  repo: "example-org/example-repo",
   prs,
   rewords: [],
   merges: [],
@@ -45,7 +45,7 @@ describe("decision scopes", () => {
 
   test("a replacement takes the union, and a repo-level pull request adds none", () => {
     const previous = {
-      ...emptyLens("example-repo", TODAY),
+      ...emptyLens("example-org/example-repo", TODAY),
       decisions: [{ id: "d-1", statement: "Old.", date: "2026-11-01", pr: 4, scopes: ["apps/api"] }],
       nextIds: { rule: 1, decision: 2, tuning: 1 },
     }
@@ -62,7 +62,7 @@ describe("decision scopes", () => {
       items: [{ type: "decision", statement: "Still scoped.", replaces: "d-1" }],
     }]), TODAY, { "11": "h" }, new Map([[11, []]]))
     expect(kept.decisions[0]?.scopes).toEqual(["apps/api"])
-    const repoLevel = mergeLens(emptyLens("example-repo", TODAY), output([{
+    const repoLevel = mergeLens(emptyLens("example-org/example-repo", TODAY), output([{
       pr: 3,
       date: "2026-12-01",
       items: [{ type: "decision", statement: "Repo wide." }],
@@ -74,7 +74,7 @@ describe("decision scopes", () => {
   test("old lens JSON without scopes decodes as an empty list", async () => {
     const decoded = await Effect.runPromise(decodeLensDocument({
       version: 1,
-      repo: "example-repo",
+      repo: "example-org/example-repo",
       updatedAt: TODAY,
       rules: [],
       decisions: [{ id: "d-1", statement: "Keep it.", date: "2026-11-01", pr: 7 }],
@@ -87,7 +87,7 @@ describe("decision scopes", () => {
 
   test("the lens page shows a scoped decision's scopes after the statement", () => {
     const page = renderLens({
-      ...emptyLens("example-repo", TODAY),
+      ...emptyLens("example-org/example-repo", TODAY),
       decisions: [
         { id: "d-1", statement: "Keep the lock order.", date: "2026-12-01", pr: 7, scopes: ["apps/web"] },
         { id: "d-2", statement: "Use Effect.", date: "2026-11-01", pr: 8, scopes: ["apps/api", "apps/web"] },
@@ -95,9 +95,9 @@ describe("decision scopes", () => {
       ],
     }, undefined, TODAY)
     const lines = page.split("\n")
-    expect(lines).toContain("- 2026-12-01: Keep the lock order. (apps/web) [[example-repo-pr-7]]")
-    expect(lines).toContain("- 2026-11-01: Use Effect. (apps/api, apps/web) [[example-repo-pr-8]]")
-    expect(lines).toContain("- 2026-10-01: Repo wide. [[example-repo-pr-9]]")
+    expect(lines).toContain("- 2026-12-01: Keep the lock order. (apps/web) [[example-org--example-repo-pr-7]]")
+    expect(lines).toContain("- 2026-11-01: Use Effect. (apps/api, apps/web) [[example-org--example-repo-pr-8]]")
+    expect(lines).toContain("- 2026-10-01: Repo wide. [[example-org--example-repo-pr-9]]")
   })
 
   test("apply uses the injected scope map and does not need a built file", async () => {
@@ -109,7 +109,7 @@ describe("decision scopes", () => {
       return Effect.succeed(layout)
     }
     try {
-      const file = join(state, "harvest", "example-repo-10.json")
+      const file = join(state, "harvest", "example-org", "example-repo-10.json")
       mkdirSync(join(file, ".."), { recursive: true })
       writeFileSync(file, `${JSON.stringify(harvested(10, ["apps/web/src/page.ts"]))}\n`)
       const scopes = await Effect.runPromise(loadDecisionScopes(state, batch(10), readMap).pipe(
@@ -149,7 +149,7 @@ describe("decision scopes", () => {
  */
 function batch(pr: number): BatchInput {
   return {
-    repo: "example-repo",
+    repo: "example-org/example-repo",
     lens: { rules: [], decisions: [], tuning: [] },
     prs: [{
       pr,

@@ -1,6 +1,6 @@
-import { SAFE_REPO_PATTERN } from "./constants.ts"
+import { repoKey } from "../identity/repo-key.ts"
 
-/** One `owner/repo#n` line from the changed file or pending.txt. */
+/** One `owner/repo#n` line from the changed file or pending.txt. Both halves are lowercase. */
 export interface PrRef {
   readonly owner: string
   readonly repo: string
@@ -9,9 +9,16 @@ export interface PrRef {
 }
 
 /**
- * `owner/repo#n`. The repo must be one safe path segment, so `..` cannot leave `20-Projects/`.
+ * `owner/repo#n`. Both halves are one path segment, so `..` cannot leave `20-Projects/`.
+ * Mixed case is accepted and stored lowercase.
  */
-const PR_LINE = /^([^/\s]+)\/([A-Za-z0-9._-]+)#([1-9]\d*)$/u
+const PR_LINE = /^([A-Za-z0-9._-]+)\/([A-Za-z0-9._-]+)#([1-9]\d*)$/u
+
+/**
+ * The lowercase project key of a ref that parsePrLine already canonicalized.
+ */
+export const projectOf = (ref: { readonly owner: string; readonly repo: string }): string =>
+  `${ref.owner}/${ref.repo}`
 
 /**
  * Parses one changed-file line. Blank lines are skipped by the caller.
@@ -22,14 +29,12 @@ export const parsePrLine = (raw: string): PrRef | undefined => {
   const owner = match?.[1]
   const repo = match?.[2]
   const digits = match?.[3]
-  if (owner === undefined || repo === undefined || digits === undefined) {
-    return undefined
-  }
+  if (owner === undefined || repo === undefined || digits === undefined) return undefined
   const number = Number(digits)
-  if (!Number.isSafeInteger(number) || !SAFE_REPO_PATTERN.test(repo)) {
-    return undefined
-  }
-  return { owner, repo, number, line: `${owner}/${repo}#${number}` }
+  const ownerKey = repoKey(owner)
+  const repoSegment = repoKey(repo)
+  if (!Number.isSafeInteger(number) || ownerKey.length === 0 || repoSegment.length === 0) return undefined
+  return { owner: ownerKey, repo: repoSegment, number, line: `${ownerKey}/${repoSegment}#${number}` }
 }
 
 /**
@@ -41,15 +46,10 @@ export const splitPrLines = (text: string): { readonly refs: readonly PrRef[]; r
   const bad: string[] = []
   for (const raw of text.split("\n")) {
     const stripped = raw.endsWith("\r") ? raw.slice(0, -1) : raw
-    if (stripped.trim() === "") {
-      continue
-    }
+    if (stripped.trim() === "") continue
     const parsed = parsePrLine(stripped)
-    if (parsed === undefined) {
-      bad.push(stripped)
-    } else {
-      refs.push(parsed)
-    }
+    if (parsed === undefined) bad.push(stripped)
+    else refs.push(parsed)
   }
   return { refs, bad }
 }
@@ -62,35 +62,20 @@ export const parsePrFile = (
 ): { readonly _tag: "Ok"; readonly refs: readonly PrRef[] } | { readonly _tag: "Bad"; readonly line: string } => {
   const split = splitPrLines(text)
   const line = split.bad[0]
-  if (line !== undefined) {
-    return { _tag: "Bad", line }
-  }
+  if (line !== undefined) return { _tag: "Bad", line }
   return { _tag: "Ok", refs: split.refs }
 }
 
 /**
- * Dedupes by `owner/repo#n`, keeping the first occurrence.
+ * Dedupes by lowercase `owner/repo#n`, keeping the first occurrence.
  */
 export const dedupeRefs = (refs: readonly PrRef[]): readonly PrRef[] => {
   const seen = new Set<string>()
   const out: PrRef[] = []
   for (const ref of refs) {
-    if (seen.has(ref.line)) {
-      continue
-    }
+    if (seen.has(ref.line)) continue
     seen.add(ref.line)
     out.push(ref)
   }
   return out
-}
-
-/** Groups refs by repo, preserving first-seen repo order. */
-export const groupByRepo = (refs: readonly PrRef[]): ReadonlyMap<string, readonly PrRef[]> => {
-  const groups = new Map<string, PrRef[]>()
-  for (const ref of refs) {
-    const list = groups.get(ref.repo) ?? []
-    list.push(ref)
-    groups.set(ref.repo, list)
-  }
-  return groups
 }

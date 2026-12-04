@@ -1,4 +1,5 @@
 import { FILE_DECISION_LIMIT, FILE_RULE_LIMIT } from "../constants.ts"
+import { sameProject } from "../identity/project-key.ts"
 import { ruleStatus } from "../lens/apply/status.ts"
 import type { LensDocument, Rule } from "../lens/model/lens-document.ts"
 import type { HarvestedPr } from "../model/harvested-pr.ts"
@@ -23,23 +24,24 @@ export function fileLens(
   document: LensDocument | null,
   docs: readonly HarvestedPr[],
   currentFiles: readonly string[],
+  owner: string,
   repo: string,
   today: string,
   prScopes: readonly string[] = NO_PR_SCOPES,
 ): { readonly fileRules: readonly FileRule[]; readonly fileDecisions: readonly FileDecision[] } {
   if (document === null) return { fileRules: [], fileDecisions: [] }
-  const files = filesByPr(docs, repo)
+  const files = filesByPr(docs, owner, repo)
   const rules = matchingRules(document, files, currentFiles, today)
   return { fileRules: rules, fileDecisions: matchingDecisions(document, files, currentFiles, prScopes) }
 }
 
 /**
- * File lists from harvested pull requests in this repo.
+ * File lists from harvested pull requests in this project.
  */
-function filesByPr(docs: readonly HarvestedPr[], repo: string): ReadonlyMap<number, readonly string[]> {
+function filesByPr(docs: readonly HarvestedPr[], owner: string, repo: string): ReadonlyMap<number, readonly string[]> {
   const files = new Map<number, readonly string[]>()
   for (const doc of docs) {
-    if (doc.repo !== repo) continue
+    if (!sameProject(doc.owner, doc.repo, owner, repo)) continue
     files.set(doc.number, (doc.files ?? []).map((file) => file.path))
   }
   return files

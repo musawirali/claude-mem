@@ -1,22 +1,135 @@
 #!/usr/bin/env bash
 # Shared config, locks, logging, and transcript scrubbing for the vault hooks.
 # Sourced by every script. Paths come from the environment (CONTRACTS §1),
-# then Claude Code's plugin options, then the defaults. Nothing here starts
+# then $VAULT_STATE_DIR/config.json, then the defaults. Nothing here starts
 # a Claude process or writes into the vault.
 
 set -uo pipefail
 
+# Callers that source another script after this one use the flag to avoid
+# reading config.json twice.
+_vault_lib_loaded=1
+
 # --- pure helpers -----------------------------------------------------------
 
 # expand_tilde <path>
-# Turns a leading ~ into $HOME. Other users' homes are left as written.
+# Turns a leading ~ into $HOME. A trailing slash on HOME is dropped.
+# Other users' homes are left as written.
 expand_tilde() {
-  local p="$1"
+  local p="$1" home
+  home=${HOME:-}
+  if [ -n "$home" ]; then
+    home=${home%/}
+    [ -n "$home" ] || home=/
+  fi
   case "$p" in
-    \~) printf '%s\n' "${HOME:-}" ;;
-    \~/*) printf '%s\n' "${HOME:-}/${p#\~/}" ;;
+    \~) printf '%s\n' "$home" ;;
+    \~/*)
+      if [ "$home" = / ]; then
+        printf '%s\n' "/${p#\~/}"
+      else
+        printf '%s\n' "$home/${p#\~/}"
+      fi
+      ;;
     *) printf '%s\n' "$p" ;;
   esac
+}
+
+# norm_path <path> <base>
+# Absolute path with "." and ".." removed. A relative path starts at base.
+# Symlinks are kept as written. A missing tail may still contain "..".
+norm_path() {
+  local p="$1" base="$2" part out old_ifs noglob
+  case "$p" in
+    /*) ;;
+    *) p="$base/$p" ;;
+  esac
+  old_ifs=$IFS
+  noglob=0
+  case $- in
+    *f*) ;;
+    *) set -f
+      noglob=1
+      ;;
+  esac
+  IFS=/
+  # shellcheck disable=SC2086 # split on / only; noglob is set
+  set -- $p
+  IFS=$old_ifs
+  [ "$noglob" -eq 1 ] && set +f
+  out=""
+  for part in "$@"; do
+    case "$part" in
+      ""|.) ;;
+      ..) out=${out%/*} ;;
+      *) out="$out/$part" ;;
+    esac
+  done
+  [ -n "$out" ] || out=/
+  printf '%s\n' "$out"
+}
+
+# normalize_user_path <path>
+# Prints an absolute path with ~ expanded and "." and ".." removed.
+# Returns 2 when the path is empty or contains a newline.
+normalize_user_path() {
+  local raw="$1" expanded
+  case "$raw" in
+    *$'\n'*) return 2 ;;
+  esac
+  [ -n "$raw" ] || return 2
+  expanded=$(expand_tilde "$raw")
+  norm_path "$expanded" "${PWD:-/}"
+}
+
+# resolve_existing <path>
+# Physical path: /bin/pwd -P in the nearest existing directory, then the
+# missing tail. A symlink file is not followed; its parent directory is.
+resolve_existing() {
+  local path="$1" cur tail="" base phys out
+  cur=$path
+  while [ ! -e "$cur" ] && [ "$cur" != "/" ] && [ -n "$cur" ]; do
+    base=$(basename "$cur")
+    tail="/$base$tail"
+    cur=$(dirname "$cur")
+  done
+  if [ ! -e "$cur" ]; then
+    printf '%s\n' "$path"
+    return 0
+  fi
+  if [ ! -d "$cur" ]; then
+    base=$(basename "$cur")
+    tail="/$base$tail"
+    cur=$(dirname "$cur")
+  fi
+  if [ -d "$cur" ]; then
+    phys=""
+    if [ -x /bin/pwd ]; then
+      phys=$(cd "$cur" && /bin/pwd -P 2>/dev/null || true)
+    fi
+    if [ -z "$phys" ]; then
+      phys=$(cd "$cur" && pwd -P 2>/dev/null || true)
+    fi
+    if [ -n "$phys" ]; then
+      out="${phys%/}$tail"
+      printf '%s\n' "${out:-/}"
+      return 0
+    fi
+  fi
+  printf '%s\n' "$path"
+}
+
+# path_under <path> <dir>
+# True when path is dir or a file inside it. An empty dir matches nothing.
+path_under() {
+  local path="$1" dir="$2"
+  [ -n "$dir" ] || return 1
+  dir=${dir%/}
+  [ -n "$dir" ] || return 1
+  case "$path" in
+    "$dir"|"$dir"/*) return 0 ;;
+  esac
+  return 1
 }
 
 # num_or <value> <fallback>
@@ -112,51 +225,236 @@ trim_space() {
   printf '%s\n' "$s"
 }
 
-# valid_key <name>
-# Lowercase repo key (LC_ALL=C), or an empty line when it is not a safe path segment.
-valid_key() {
+# valid_segment <name>
+# Lowercase path segment, or nothing. The characters are checked literally:
+# ^[a-z0-9._-]+$, and not "." or "..". Whitespace inside the name is rejected.
+valid_segment() {
   local key
   key=$(printf '%s' "$1" | LC_ALL=C tr '[:upper:]' '[:lower:]')
-  key=$(trim_space "$key")
   case "$key" in
-    ""|.|..|*[!a-z0-9._-]*) printf '\n' ;;
+    ""|.|..|*[!0123456789abcdefghijklmnopqrstuvwxyz._-]*) printf '\n' ;;
     *) printf '%s\n' "$key" ;;
   esac
+}
+
+# valid_key <key>
+# Lowercase owner/repo, or nothing. Exactly one slash, and both halves are
+# segments. An owner may start with "_" so the _local fallback is a key.
+valid_key() {
+  local raw owner repo lo ro
+  raw=$(trim_space "$1")
+  case "$raw" in
+    */*) ;;
+    *)
+      printf '\n'
+      return 0
+      ;;
+  esac
+  case "$raw" in
+    */*/*)
+      printf '\n'
+      return 0
+      ;;
+  esac
+  owner=${raw%%/*}
+  repo=${raw#*/}
+  lo=$(valid_segment "$owner")
+  ro=$(valid_segment "$repo")
+  if [ -z "$lo" ] || [ -z "$ro" ]; then
+    printf '\n'
+    return 0
+  fi
+  printf '%s\n' "$lo/$ro"
 }
 
 # strip_git_suffix <name>
 # Removes one trailing .git, ignoring case.
 strip_git_suffix() {
   local lower
-  lower=$(printf '%s' "$1" | tr '[:upper:]' '[:lower:]')
+  lower=$(printf '%s' "$1" | LC_ALL=C tr '[:upper:]' '[:lower:]')
   case "$lower" in
     *.git) lower=${lower%.git} ;;
   esac
   printf '%s\n' "$lower"
 }
 
+# path_segments <raw path>
+# Non-empty slash segments, one per line. "." and ".." stay as written.
+path_segments() {
+  local rest="$1" seg
+  while [ -n "$rest" ]; do
+    case "$rest" in
+      /*) rest=${rest#/} ;;
+    esac
+    [ -n "$rest" ] || break
+    case "$rest" in
+      */*) seg=${rest%%/*}; rest=${rest#*/} ;;
+      *) seg=$rest; rest= ;;
+    esac
+    [ -n "$seg" ] || continue
+    printf '%s\n' "$seg"
+  done
+}
+
+# segment_count <text>
+# How many non-empty lines text has.
+segment_count() {
+  local text="$1" n
+  [ -n "$text" ] || {
+    printf '0\n'
+    return 0
+  }
+  n=$(printf '%s\n' "$text" | grep -c .)
+  printf '%s\n' "$n"
+}
+
+# segment_line <text> <n>
+# The 1-based line, or nothing.
+segment_line() {
+  printf '%s\n' "$1" | sed -n "$2p"
+}
+
+# key_from_raw_path <raw path>
+# owner/repo from a literal path. Drops an Azure "_git" segment. Nothing when
+# either half is not a segment, or the owner starts with "_".
+key_from_raw_path() {
+  local segs n drop owner repo lo ro
+  segs=$(path_segments "$1")
+  n=$(segment_count "$segs")
+  if [ "$n" -ge 3 ]; then
+    drop=$((n - 1))
+    if [ "$(segment_line "$segs" "$drop")" = "_git" ]; then
+      segs=$(printf '%s\n' "$segs" | sed "${drop}d")
+      n=$((n - 1))
+    fi
+  fi
+  [ "$n" -ge 2 ] || return 0
+  owner=$(segment_line "$segs" "$((n - 1))")
+  repo=$(segment_line "$segs" "$n")
+  lo=$(valid_segment "$owner")
+  ro=$(valid_segment "$repo")
+  if [ -z "$lo" ] || [ -z "$ro" ]; then
+    return 0
+  fi
+  case "$lo" in
+    _*) return 0 ;;
+  esac
+  printf '%s\n' "$lo/$ro"
+}
+
+# authority_ok <authority>
+# True when authority is userinfo plus a non-empty host, with an optional
+# numeric port. An IPv6 host is in brackets. Whitespace is rejected.
+authority_ok() {
+  local auth="$1" hostport host port
+  [ -n "$auth" ] || return 1
+  case "$auth" in
+    *[[:space:]]*) return 1 ;;
+  esac
+  hostport=$auth
+  case "$auth" in
+    *@*) hostport=${auth##*@} ;;
+  esac
+  [ -n "$hostport" ] || return 1
+  case "$hostport" in
+    \[*\]:*)
+      host=${hostport#\[}
+      host=${host%%\]*}
+      port=${hostport#*\]:}
+      [ -n "$host" ] || return 1
+      case "$host" in
+        *\[*|*\]*) return 1 ;;
+      esac
+      case "$port" in
+        ""|*[!0123456789]*) return 1 ;;
+      esac
+      [ "[$host]:$port" = "$hostport" ] || return 1
+      ;;
+    \[*\])
+      host=${hostport#\[}
+      host=${host%\]}
+      [ -n "$host" ] || return 1
+      case "$host" in
+        *\[*|*\]*) return 1 ;;
+      esac
+      [ "[$host]" = "$hostport" ] || return 1
+      ;;
+    \[*) return 1 ;;
+    *:*)
+      host=${hostport%%:*}
+      port=${hostport#*:}
+      [ -n "$host" ] || return 1
+      case "$port" in
+        ""|*[!0123456789]*) return 1 ;;
+      esac
+      ;;
+  esac
+  return 0
+}
+
+# key_from_scheme <url>
+# owner/repo from an https, http, ssh, or git URL. Nothing for a bad authority.
+key_from_scheme() {
+  local rest auth raw
+  rest=${1#*://}
+  case "$rest" in
+    */*) ;;
+    *) return 0 ;;
+  esac
+  auth=${rest%%/*}
+  raw=${rest#*/}
+  authority_ok "$auth" || return 0
+  key_from_raw_path "$raw"
+}
+
+# key_from_scp <url>
+# owner/repo from an scp-like URL. A single-letter host is a drive path.
+key_from_scp() {
+  local host raw
+  case "$1" in
+    *:*) ;;
+    *) return 0 ;;
+  esac
+  host=${1%%:*}
+  raw=${1#*:}
+  [ -n "$host" ] || return 0
+  case "$host" in
+    */*|*[[:space:]]*|[abcdefghijklmnopqrstuvwxyz]) return 0 ;;
+  esac
+  key_from_raw_path "$raw"
+}
+
 # repo_name_from_remote <url>
-# Key of a git remote. Empty when the URL does not name a safe repo. CONTRACTS §9a.
-# Trailing slashes, one trailing .git, then LC_ALL=C lowercase, then the last / or :.
+# owner/repo for a remote URL, or nothing. Lexical only. CONTRACTS §9a.
 repo_name_from_remote() {
-  local url lower segment
+  local url scheme
   url=$(trim_space "$1")
+  [ -n "$url" ] || return 0
+  case "$url" in
+    *$'\n'*|*$'\r'*) return 0 ;;
+  esac
   while [ -n "$url" ] && [ "${url%/}" != "$url" ]; do
     url=${url%/}
   done
-  lower=$(printf '%s' "$url" | LC_ALL=C tr '[:upper:]' '[:lower:]')
-  case "$lower" in
-    *.git) lower=${lower%.git} ;;
+  url=$(printf '%s' "$url" | LC_ALL=C tr '[:upper:]' '[:lower:]')
+  case "$url" in
+    *.git) url=${url%.git} ;;
   esac
-  lower=${lower//://}
-  segment=${lower##*/}
-  valid_key "$segment"
+  case "$url" in
+    *://*)
+      scheme=${url%%://*}
+      case "$scheme" in
+        https|http|ssh|git) key_from_scheme "$url" ;;
+        *) return 0 ;;
+      esac
+      ;;
+    *) key_from_scp "$url" ;;
+  esac
 }
 
 # repo_key_from_checkout <dir>
-# Key from the checkout itself. Empty outside git. CONTRACTS §9a.
-# /.git is the main checkout (a worktree maps to it). /.git/modules/ is a submodule.
-# Anything else is a bare repo, with or without a trailing .git.
+# _local/<name> from the checkout, or nothing outside git or for a bad name.
+# /.git is the main checkout. /.git/modules/ is a submodule. Else a bare repo.
 repo_key_from_checkout() {
   local dir="$1" common name top
   common=$(git -C "$dir" rev-parse --path-format=absolute --git-common-dir 2>/dev/null || true)
@@ -175,30 +473,71 @@ repo_key_from_checkout() {
       name=$(strip_git_suffix "$name")
       ;;
   esac
-  valid_key "$name"
+  name=$(valid_segment "$name")
+  [ -n "$name" ] || return 0
+  printf '%s\n' "_local/$name"
 }
 
-# repo_key_for <dir>
-# Vault project key (CONTRACTS §9a). origin, else upstream, else the checkout, else _scratch.
-repo_key_for() {
-  local dir="$1" url key
-  url=$(git -C "$dir" remote get-url origin 2>/dev/null || true)
-  if [ -z "$url" ]; then
-    url=$(git -C "$dir" remote get-url upstream 2>/dev/null || true)
-  fi
-  if [ -n "$url" ]; then
-    key=$(repo_name_from_remote "$url")
+# base_remote_names <dir>
+# Remotes whose gh-resolved config is "base", C-sorted, one name per line.
+base_remote_names() {
+  local line name
+  git -C "$1" config --get-regexp '^remote\.[^.]+\.gh-resolved$' '^base$' 2>/dev/null |
+    while IFS= read -r line; do
+      name=${line#remote.}
+      name=${name%%.gh-resolved*}
+      [ -n "$name" ] || continue
+      printf '%s\n' "$name"
+    done | LC_ALL=C sort
+}
+
+# remote_url_key <dir> <name>
+# Project key of that remote, or nothing when it is missing or not a project.
+remote_url_key() {
+  local url
+  url=$(git -C "$1" remote get-url -- "$2" 2>/dev/null || true)
+  [ -n "$url" ] || return 0
+  repo_name_from_remote "$url"
+}
+
+# repo_key_from_remotes <dir>
+# First key from gh-resolved base, then origin, then upstream. Nothing if none.
+repo_key_from_remotes() {
+  local dir="$1" name key
+  while IFS= read -r name; do
+    [ -n "$name" ] || continue
+    key=$(remote_url_key "$dir" "$name")
     if [ -n "$key" ]; then
       printf '%s\n' "$key"
       return 0
     fi
+  done <<EOF
+$(base_remote_names "$dir")
+EOF
+  for name in origin upstream; do
+    key=$(remote_url_key "$dir" "$name")
+    if [ -n "$key" ]; then
+      printf '%s\n' "$key"
+      return 0
+    fi
+  done
+}
+
+# repo_key_for <dir>
+# Vault project key (CONTRACTS §9a). Remotes, else _local/<name>, else _local/_scratch.
+repo_key_for() {
+  local dir="$1" key
+  key=$(repo_key_from_remotes "$dir")
+  if [ -n "$key" ]; then
+    printf '%s\n' "$key"
+    return 0
   fi
   key=$(repo_key_from_checkout "$dir")
   if [ -n "$key" ]; then
     printf '%s\n' "$key"
     return 0
   fi
-  printf '%s\n' "_scratch"
+  printf '%s\n' "_local/_scratch"
 }
 
 # repo_root_for <dir>
@@ -514,28 +853,18 @@ scope_for_dir() {
 
 # --- config (CONTRACTS §1) --------------------------------------------------
 
-_raw_dir=${VAULT_DIR:-}
-if [ -z "$_raw_dir" ]; then
-  _raw_dir=${CLAUDE_PLUGIN_OPTION_VAULT_DIR:-}
-fi
-if [ -z "$_raw_dir" ]; then
-  # shellcheck disable=SC2088 # expand_tilde turns the leading ~ into $HOME
-  _raw_dir='~/.claude/vault'
-fi
-VAULT_DIR=$(expand_tilde "$_raw_dir")
-
-# An explicit empty org means every repo the user can see. ${VAR:-} would
-# treat that empty string as unset and fall through, so test whether it is set.
-if [ "${VAULT_GITHUB_ORG+x}" = x ]; then
-  _raw_org=$VAULT_GITHUB_ORG
-elif [ "${CLAUDE_PLUGIN_OPTION_GITHUB_ORG+x}" = x ]; then
-  _raw_org=$CLAUDE_PLUGIN_OPTION_GITHUB_ORG
-else
-  _raw_org=
-fi
-VAULT_GITHUB_ORG=$_raw_org
-
+# State dir first: config.json lives inside it. Env, else ~/.claude/vault-state.
 VAULT_STATE_DIR=$(expand_tilde "${VAULT_STATE_DIR:-~/.claude/vault-state}")
+
+# Captured before this file assigns the resolved settings. apply_saved_config
+# runs after log_error exists, because a bad config.json logs one ERROR line.
+_env_vault_dir=${VAULT_DIR:-}
+_env_org_set=0
+_env_org=
+if [ "${VAULT_GITHUB_ORG+x}" = x ]; then
+  _env_org_set=1
+  _env_org=$VAULT_GITHUB_ORG
+fi
 VAULT_SESSION_MODEL=${VAULT_SESSION_MODEL:-haiku}
 VAULT_LENS_MODEL=${VAULT_LENS_MODEL:-sonnet}
 VAULT_REVIEW_IGNORE_LOGINS=${VAULT_REVIEW_IGNORE_LOGINS:-copilot-pull-request-reviewer}
@@ -602,7 +931,7 @@ VAULT_TRUNCATION_MARKER='[vault: truncated]'
 # shellcheck disable=SC2034
 VAULT_MEMORY_SHRINK_PERCENT=80
 
-unset _raw_dir _raw_org _vault_lib_dir
+unset _vault_lib_dir
 
 # --- logging ----------------------------------------------------------------
 
@@ -622,6 +951,123 @@ log_error() {
   shift
   log "$component" "ERROR $*"
 }
+
+# json_object_file <path>
+# True when the file is exactly one JSON value and that value is an object.
+# Empty files, trailing junk, and a second value are rejected.
+json_object_file() {
+  jq -se 'length == 1 and (.[0] | type == "object")' "$1" >/dev/null 2>&1
+}
+
+# config_record <file>
+# Prints four lines: status, vault_dir, org_set, org. Status is BAD when the
+# file is not one JSON object, a field is not a string, or a field contains
+# a newline.
+config_record() {
+  jq -sr '
+    if (length != 1)
+       or (.[0] | type) != "object"
+       or (.[0] | has("vault_dir") and (.vault_dir | type) != "string")
+       or (.[0] | has("github_org") and (.github_org | type) != "string")
+       or ((.[0].vault_dir // "") | test("\n"))
+       or ((.[0].github_org // "") | test("\n"))
+    then "BAD"
+    else
+      "OK",
+      (if (.[0].vault_dir | type) == "string" then .[0].vault_dir else "" end),
+      (if (.[0] | has("github_org")) then "1" else "0" end),
+      (if (.[0] | has("github_org")) then .[0].github_org else "" end)
+    end
+  ' "$1" 2>/dev/null || printf '%s\n' BAD
+}
+
+# read_config_file <path>
+# One jq read of config.json. A missing file leaves the saved values empty.
+# Sets _cfg_dir, _cfg_org, _cfg_org_set, and _cfg_bad from the four lines.
+read_config_file() {
+  local file="$1" status dir org_set org
+  if [ ! -e "$file" ] && [ ! -L "$file" ]; then
+    return 0
+  fi
+  status=BAD
+  dir=
+  org_set=0
+  org=
+  {
+    IFS= read -r status || status=BAD
+    IFS= read -r dir || true
+    IFS= read -r org_set || true
+    IFS= read -r org || true
+  } < <(config_record "$file")
+  if [ "$status" != "OK" ]; then
+    _cfg_bad=1
+    return 0
+  fi
+  _cfg_dir=$dir
+  _cfg_org_set=$org_set
+  _cfg_org=$org
+}
+
+# resolve_vault_dir
+# Prints the vault root: non-empty env, else non-empty config, else ~/.claude/vault.
+resolve_vault_dir() {
+  local raw="$_env_vault_dir"
+  if [ -z "$raw" ]; then
+    raw=$_cfg_dir
+  fi
+  if [ -z "$raw" ]; then
+    # shellcheck disable=SC2088
+    raw='~/.claude/vault'
+  fi
+  expand_tilde "$raw"
+}
+
+# resolve_github_org
+# Prints the org. A set env var wins, even when empty; else a present config
+# key; else nothing.
+resolve_github_org() {
+  if [ "$_env_org_set" -eq 1 ]; then
+    printf '%s\n' "$_env_org"
+    return 0
+  fi
+  if [ "$_cfg_org_set" = "1" ]; then
+    printf '%s\n' "$_cfg_org"
+    return 0
+  fi
+  printf '\n'
+}
+
+# apply_saved_config
+# Sets VAULT_DIR and VAULT_GITHUB_ORG from the env, then config.json, then
+# the defaults. VAULT_SAVED_DIR is the saved vault_dir even when env wins.
+# A bad config.json that can affect those settings logs one ERROR line.
+apply_saved_config() {
+  local file="$VAULT_STATE_DIR/config.json"
+  _cfg_dir=
+  _cfg_org=
+  _cfg_org_set=0
+  _cfg_bad=0
+  _vault_config_bad=0
+  VAULT_SAVED_DIR=
+  read_config_file "$file"
+  if [ "$_cfg_bad" -eq 1 ]; then
+    _vault_config_bad=1
+    _cfg_dir=
+    _cfg_org=
+    _cfg_org_set=0
+    if [ -z "$_env_vault_dir" ] || [ "$_env_org_set" -eq 0 ]; then
+      log_error config "bad config $file"
+    fi
+  fi
+  # shellcheck disable=SC2034 # read by setup.sh
+  VAULT_SAVED_DIR=$_cfg_dir
+  VAULT_DIR=$(resolve_vault_dir)
+  VAULT_GITHUB_ORG=$(resolve_github_org)
+  unset _env_vault_dir _env_org _env_org_set
+  unset _cfg_dir _cfg_org _cfg_org_set _cfg_bad
+}
+
+apply_saved_config
 
 # recent_errors
 # True when vault.log has an ERROR line from the last 24 hours.

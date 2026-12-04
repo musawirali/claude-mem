@@ -48,7 +48,7 @@ function harvested(ref: PrRef): string {
  * Writes a brief and sets its mtime.
  */
 function brief(vault: string, ref: PrRef, mtime: Date): void {
-  const file = join(vault, "20-Projects", ref.repo, "reviews", `${ref.repo}-pr-${ref.number}-brief.md`)
+  const file = join(vault, "20-Projects", ref.owner, ref.repo, "reviews", `${ref.owner}--${ref.repo}-pr-${ref.number}-brief.md`)
   mkdirSync(join(file, ".."), { recursive: true })
   writeFileSync(file, "## Brief 2026-12-01\n- [feedback] noise: check the lock\n")
   utimesSync(file, mtime, mtime)
@@ -76,9 +76,10 @@ function config(vault: string, state: string, pr?: PrRef): HarvestConfig {
 describe("brief rescan", () => {
   test("a full sync fetches a brief the search did not return, and leaves an older brief", async () => {
     const { root, vault, state } = dirs()
-    writeFileSync(join(state, "review-sync.json"), '{"lastSyncedAt":"2026-06-01T00:00:00Z","login":"ada","retry":{},"hashes":{}}\n')
-    writeFileSync(join(state, "harvest", "widget-9.json"), harvested(NEWER))
-    writeFileSync(join(state, "harvest", "widget-8.json"), harvested(OLDER))
+    writeFileSync(join(state, "review-sync.json"), '{"layout":2,"lastSyncedAt":"2026-06-01T00:00:00Z","login":"ada","retry":{},"hashes":{}}\n')
+    mkdirSync(join(state, "harvest", "acme"), { recursive: true })
+    writeFileSync(join(state, "harvest", "acme", "widget-9.json"), harvested(NEWER))
+    writeFileSync(join(state, "harvest", "acme", "widget-8.json"), harvested(OLDER))
     brief(vault, NEWER, new Date("2026-12-01T00:00:00Z"))
     brief(vault, OLDER, new Date("2026-01-01T00:00:00Z"))
     const fetched: number[] = []

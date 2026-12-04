@@ -6,91 +6,13 @@
 
 # shellcheck shell=bash
 
-# norm_path <path> <base>
-# Absolute path with "." and ".." removed. A relative path starts at base.
-# Vault exclusion compares this before symlink resolution, including a path
-# whose missing tail still contains "..".
-norm_path() {
-  local p="$1" base="$2" part out old_ifs noglob
-  case "$p" in
-    /*) ;;
-    *) p="$base/$p" ;;
-  esac
-  old_ifs=$IFS
-  noglob=0
-  case $- in
-    *f*) ;;
-    *) set -f
-      noglob=1
-      ;;
-  esac
-  IFS=/
-  # shellcheck disable=SC2086 # split on / only; noglob is set
-  set -- $p
-  IFS=$old_ifs
-  [ "$noglob" -eq 1 ] && set +f
-  out=""
-  for part in "$@"; do
-    case "$part" in
-      ""|.) ;;
-      ..) out=${out%/*} ;;
-      *) out="$out/$part" ;;
-    esac
-  done
-  [ -n "$out" ] || out=/
-  printf '%s\n' "$out"
-}
-
-# resolve_existing <path>
-# Physical path: cd to the nearest existing directory and /bin/pwd -P, then
-# the missing tail. /bin/pwd -P uses the filesystem's own case, so vault and
-# state exclusion still match when the typed case differs. A symlink file is
-# not followed; its parent directory is.
-resolve_existing() {
-  local path="$1" cur tail="" base phys
-  cur=$path
-  while [ ! -e "$cur" ] && [ "$cur" != "/" ] && [ -n "$cur" ]; do
-    base=$(basename "$cur")
-    tail="/$base$tail"
-    cur=$(dirname "$cur")
-  done
-  if [ ! -e "$cur" ]; then
-    printf '%s\n' "$path"
-    return 0
-  fi
-  if [ ! -d "$cur" ]; then
-    base=$(basename "$cur")
-    tail="/$base$tail"
-    cur=$(dirname "$cur")
-  fi
-  if [ -d "$cur" ]; then
-    phys=""
-    if [ -x /bin/pwd ]; then
-      phys=$(cd "$cur" && /bin/pwd -P 2>/dev/null || true)
-    fi
-    if [ -z "$phys" ]; then
-      phys=$(cd "$cur" && pwd -P 2>/dev/null || true)
-    fi
-    if [ -n "$phys" ]; then
-      printf '%s\n' "${phys%/}$tail"
-      return 0
-    fi
-  fi
-  printf '%s\n' "$path"
-}
-
-# path_under <path> <dir>
-# True when path is dir or a file inside it. An empty dir matches nothing.
-path_under() {
-  local path="$1" dir="$2"
-  [ -n "$dir" ] || return 1
-  dir=${dir%/}
-  [ -n "$dir" ] || return 1
-  case "$path" in
-    "$dir"|"$dir"/*) return 0 ;;
-  esac
-  return 1
-}
+# norm_path, resolve_existing, and path_under live in lib.sh. Callers source
+# lib.sh first. This source is for a direct source, and for shellcheck.
+if [ "${_vault_lib_loaded:-0}" != 1 ]; then
+  # shellcheck source-path=SCRIPTDIR
+  # shellcheck source=lib.sh
+  . "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
+fi
 
 # clean_scope <text>
 # One scope path, or nothing when it would be unsafe to join or to write as
@@ -161,9 +83,29 @@ append_csv() {
   esac
 }
 
+# bare_pr_number <ref>
+# The digits when ref is a positive integer with no leading zero. Status 1
+# otherwise. Owner and repo are not known until the brief meta file is read.
+bare_pr_number() {
+  local ref
+  ref=$(trim_space "$1")
+  case "$ref" in
+    \"*\") ref=${ref#\"}; ref=${ref%\"} ;;
+    \'*\') ref=${ref#\'}; ref=${ref%\'} ;;
+  esac
+  case "$ref" in
+    *[!0123456789]*) return 1 ;;
+  esac
+  case "$ref" in
+    [123456789]|[123456789][0123456789]*) ;;
+    *) return 1 ;;
+  esac
+  printf '%s\n' "$ref"
+}
+
 # parse_pr_ref <ref>
 # "owner<TAB>repo<TAB>number" for owner/repo#n or a pull URL. Status 1 otherwise.
-# The repo key is not derived here.
+# The repo key is not derived here. A bare number is bare_pr_number's job.
 parse_pr_ref() {
   local ref rest owner repo num extra
   ref=$(trim_space "$1")
@@ -222,12 +164,13 @@ parse_pr_ref() {
 }
 
 # meta_for <owner> <repo> <number>
-# Path of briefs/<owner>/<key>-<n>.meta.json whose repo matches, ignoring case.
-# The key is whatever the file was stored under; it is not recomputed.
+# Path of briefs/<owner>/<repo>-<n>.meta.json whose repo matches, ignoring case.
+# A one-segment name is not an owner or a repo. The stored key is not recomputed.
 meta_for() {
   local owner="$1" repo="$2" num="$3" dir had f shown want got file_num
-  owner=$(valid_key "$owner")
-  repo=$(strip_git_suffix "$repo")
+  local got_owner got_repo
+  owner=$(valid_segment "$owner")
+  repo=$(valid_segment "$repo")
   [ -n "$owner" ] && [ -n "$repo" ] || return 0
   case "$num" in
     ""|*[!0-9]*) return 0 ;;
@@ -244,10 +187,14 @@ meta_for() {
     [ -f "$f" ] || continue
     shown=$(jq -r '.repo // empty' "$f" 2>/dev/null || true)
     case "$shown" in
+      */*/*) continue ;;
       */*) ;;
       *) continue ;;
     esac
-    got="$(valid_key "${shown%%/*}")/$(strip_git_suffix "${shown#*/}")"
+    got_owner=$(valid_segment "${shown%%/*}")
+    got_repo=$(valid_segment "${shown#*/}")
+    [ -n "$got_owner" ] && [ -n "$got_repo" ] || continue
+    got="$got_owner/$got_repo"
     [ "$got" = "$want" ] || continue
     file_num=$(jq -r 'if (.number | type) == "number" then (.number | floor | tostring) elif (.number | type) == "string" then .number else empty end' "$f" 2>/dev/null || true)
     [ "$file_num" = "$num" ] || continue
@@ -437,14 +384,29 @@ EOF
     jq -r '.refs[]?' "$facts" >"$refs_file"
     while IFS= read -r ref; do
       [ -n "$ref" ] || continue
-      parsed=$(parse_pr_ref "$ref") || continue
-      owner=${parsed%%$'\t'*}
-      parsed=${parsed#*$'\t'}
-      repo=${parsed%%$'\t'*}
-      num=${parsed#*$'\t'}
+      owner=
+      repo=
+      num=
+      if parsed=$(parse_pr_ref "$ref"); then
+        owner=${parsed%%$'\t'*}
+        parsed=${parsed#*$'\t'}
+        repo=${parsed%%$'\t'*}
+        num=${parsed#*$'\t'}
+      elif num=$(bare_pr_number "$ref"); then
+        # Same remote order context --pr <n> used. The meta file, not the
+        # remote URL, supplies the repo string, the key, and the scopes.
+        key=$(repo_key_from_remotes "$cwd")
+        key=$(valid_key "$key")
+        [ -n "$key" ] || continue
+        owner=${key%%/*}
+        repo=${key#*/}
+      else
+        continue
+      fi
       meta=$(meta_for "$owner" "$repo" "$num")
       [ -n "$meta" ] || continue
       file_key=$(jq -r '.key // empty' "$meta" 2>/dev/null || true)
+      # A one-segment key is the old layout and is not a project path.
       file_key=$(valid_key "$file_key")
       [ -n "$file_key" ] || continue
       file_num=$(jq -r 'if (.number | type) == "number" then (.number | floor | tostring) elif (.number | type) == "string" then .number else empty end' "$meta" 2>/dev/null || true)

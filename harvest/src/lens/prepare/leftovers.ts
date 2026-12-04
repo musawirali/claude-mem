@@ -1,58 +1,77 @@
 import path from "node:path"
-import { Effect } from "effect"
+import { Effect, FileSystem } from "effect"
+import { isPathInside } from "../../fs/path-inside.ts"
+import { isRealDirectory, realOwnerNames } from "../../fs/real-owner.ts"
+import { removeInside } from "../../fs/remove-inside.ts"
+import { parseProjectKey } from "../../identity/project-key.ts"
+import { repoKey } from "../../identity/repo-key.ts"
 import type { LensEffect } from "../api.ts"
 import { decodeLoose, decodeStrict } from "../io/decode.ts"
-import { parseJson, readOptional } from "../io/read.ts"
-import { removeIfPresent } from "../io/atomic-write.ts"
-import { logError } from "../log.ts"
+import { parseJson, readNames, readOptional } from "../io/read.ts"
+import { logError, logEvent } from "../log.ts"
 import { BatchInput } from "../model/batch-input.ts"
 import { HarvestedPr } from "../model/harvested-pr.ts"
 import { harvestFile, isBatchFileName, lensDir } from "../paths.ts"
+import { writeError } from "../errors.ts"
 import type { PrRef } from "../pr-ref.ts"
 import { BATCH_IN_SUFFIX } from "../constants.ts"
 
 /**
- * Reads PR refs from leftover batch inputs, then deletes every leftover in and out file.
- * A file that cannot be parsed is logged and skipped. It does not fail prepare.
+ * Reads PR refs from leftover batch inputs under `<state>/lens/<owner>/`, then deletes them.
+ * A file that cannot be parsed is logged and skipped. Flat files in `lens/` are ignored.
  */
 export const recoverLeftovers = (
   stateDir: string,
-  names: readonly string[],
   known: readonly PrRef[],
 ): LensEffect<readonly PrRef[]> =>
   Effect.gen(function* () {
-    const refs = yield* leftoverRefs(stateDir, names, known)
-    yield* deleteLeftovers(lensDir(stateDir), names)
+    const dirs = yield* ownerDirs(lensDir(stateDir))
+    const refs: PrRef[] = []
+    for (const directory of dirs) {
+      const names = yield* readNames(directory)
+      for (const name of names) {
+        if (!name.endsWith(BATCH_IN_SUFFIX)) continue
+        const file = path.join(directory, name)
+        if (!(yield* staysInside(directory, file))) continue
+        const found = yield* refsIn(stateDir, file, known)
+        for (const ref of found) refs.push(ref)
+      }
+      yield* deleteLeftovers(stateDir, directory, names)
+    }
     return refs
   })
 
-/** PR refs from each `.in.json` that decodes. Unreadable files contribute nothing. */
-const leftoverRefs = (
-  stateDir: string,
-  names: readonly string[],
-  known: readonly PrRef[],
-) =>
+/** Real owner directories under the lens directory. A symlink is not entered. */
+const ownerDirs = (directory: string) =>
   Effect.gen(function* () {
-    const found: PrRef[] = []
-    for (const name of names) {
-      if (!name.endsWith(BATCH_IN_SUFFIX)) {
-        continue
-      }
-      const refs = yield* refsIn(stateDir, path.join(lensDir(stateDir), name), known)
-      for (const ref of refs) {
-        found.push(ref)
-      }
-    }
-    return found
+    if (!(yield* isRealDirectory(directory))) return []
+    const names = yield* realOwnerNames(directory)
+    return names.map((name) => path.join(directory, name))
   })
 
-/** Deletes every leftover batch file. Pending and attempts stay. */
-const deleteLeftovers = (directory: string, names: readonly string[]) =>
+/**
+ * True when `file` is a regular file whose real path stays inside `directory`.
+ */
+const staysInside = (directory: string, file: string) =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem
+    const info = yield* fs.lstat(file).pipe(Effect.option)
+    if (info._tag !== "Some" || info.value.type !== "File") return false
+    const dirReal = yield* fs.realPath(directory).pipe(Effect.option)
+    const fileReal = yield* fs.realPath(file).pipe(Effect.option)
+    return dirReal._tag === "Some" && fileReal._tag === "Some" && isPathInside(dirReal.value, fileReal.value)
+  })
+
+/** Deletes leftover batch files whose real path stays inside the state directory. */
+const deleteLeftovers = (stateDir: string, directory: string, names: readonly string[]) =>
   Effect.gen(function* () {
     for (const name of names) {
-      if (isBatchFileName(name)) {
-        yield* removeIfPresent(path.join(directory, name))
-      }
+      if (!isBatchFileName(name)) continue
+      const file = path.join(directory, name)
+      const removed = yield* removeInside(stateDir, file).pipe(
+        Effect.mapError((error) => writeError(error.message, file)),
+      )
+      if (removed) yield* logEvent(`remove ${file}`)
     }
   })
 
@@ -106,17 +125,16 @@ const ownersOf = (stateDir: string, batch: BatchInput, known: readonly PrRef[]) 
  * The owner comes from the changed or pending line when we have one,
  * otherwise from the harvested file. A missing harvest file is undefined, not exit 2.
  */
-const ownerOf = (stateDir: string, repo: string, pr: number, known: readonly PrRef[]) =>
+const ownerOf = (stateDir: string, project: string, pr: number, known: readonly PrRef[]) =>
   Effect.gen(function* () {
-    const match = known.find((ref) => ref.repo === repo && ref.number === pr)
-    if (match !== undefined) {
-      return match
-    }
-    const harvested = yield* readHarvest(harvestFile(stateDir, repo, pr))
-    if (harvested === undefined || harvested.repo !== repo || harvested.number !== pr) {
-      return undefined
-    }
-    return { owner: harvested.owner, repo, number: pr, line: `${harvested.owner}/${repo}#${pr}` }
+    const parts = parseProjectKey(project)
+    if (parts === null) return undefined
+    const match = known.find((ref) => ref.owner === parts.owner && ref.repo === parts.repo && ref.number === pr)
+    if (match !== undefined) return match
+    const harvested = yield* readHarvest(harvestFile(stateDir, project, pr))
+    if (harvested === undefined || harvested.number !== pr) return undefined
+    if (repoKey(harvested.owner) !== parts.owner || repoKey(harvested.repo) !== parts.repo) return undefined
+    return { owner: parts.owner, repo: parts.repo, number: pr, line: `${parts.owner}/${parts.repo}#${pr}` }
   })
 
 /** The harvested PR, or undefined when the file is missing or not the schema. */

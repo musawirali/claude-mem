@@ -5,13 +5,19 @@ import { layer as nodeServices } from "@effect/platform-node/NodeServices"
 import { Clock, Effect, Exit, FileSystem, Layer, Path, type Runtime } from "effect"
 import { ChildProcessSpawner } from "effect/process"
 import { nodeVersionSupported } from "./cli/node-version.ts"
+import { isBarePull, type BarePull } from "./cli/bare-pull.ts"
 import { parseArgs } from "./cli/parse-args.ts"
 import { absolutePath } from "./config/absolute-path.ts"
 import { harvestConfig, type HarvestConfig } from "./config/harvest-config.ts"
 import { liveClock } from "./clock/live-clock.ts"
 import { CodeRemote, CodeRemoteLive } from "./code/code-remote.ts"
 import { RepoQuery, RepoQueryLive } from "./code/repo-query.ts"
+import { liveCwdGit } from "./identity/cwd-git.ts"
+import { resolveCwdProjectKey } from "./identity/cwd-remote.ts"
+import { parseProjectKey } from "./identity/project-key.ts"
 import { exitCodeFor, harvestErrorMessage, type HarvestError } from "./errors/exit-code-for.ts"
+import { BadArgumentsError } from "./errors/bad-arguments-error.ts"
+import type { PrRef } from "./domain/pr-ref.ts"
 import { runPostLive } from "./post/run-post.ts"
 import { GithubClient } from "./github/github-client.ts"
 import { GithubClientLive } from "./github/github-client-live.ts"
@@ -45,7 +51,7 @@ function dispatch(
   const stateDir = absolutePath(config.stateDir, env)
   const rooted = { ...config, vaultDir, stateDir }
   if (command._tag === "post") return runPostLive(command.pr, command.event, vaultDir)
-  if (command._tag === "context") return runContext(rooted, command.pr)
+  if (command._tag === "context") return contextRun(rooted, command.pr)
   if (command._tag === "queue") return runQueue(rooted)
   if (command._tag === "lens-prepare") {
     return lensPrepare({
@@ -64,13 +70,38 @@ function dispatch(
 }
 
 /**
+ * `context --pr <n>` resolves owner and repo from the current directory. Any other context ref is used as given.
+ */
+function contextRun(config: HarvestConfig, pr: PrRef | BarePull) {
+  if (!isBarePull(pr)) return runContext(config, pr)
+  return Effect.gen(function* () {
+    const resolved = yield* resolveBare(pr.number)
+    return yield* runContext(config, resolved)
+  })
+}
+
+/**
+ * The current directory's project, plus the bare pull-request number. Exit 2 when git has no key.
+ */
+function resolveBare(number: number): Effect.Effect<PrRef, BadArgumentsError> {
+  return Effect.gen(function* () {
+    const key = yield* resolveCwdProjectKey(process.cwd(), liveCwdGit)
+    const parts = key === null ? null : parseProjectKey(key)
+    if (parts === null) {
+      return yield* new BadArgumentsError({ message: "could not resolve owner/repo from the current directory" })
+    }
+    return { owner: parts.owner, repo: parts.repo, number }
+  })
+}
+
+/**
  * Builds the process effect. Success is an exit code. Typed failures are caught here.
  */
 function harvestMain(argv: readonly string[], env: Readonly<Record<string, string | undefined>>): Effect.Effect<number> {
   return Effect.gen(function* () {
     const args = yield* parseArgs([...argv], env)
-    const config = yield* harvestConfig(args, env, patternsFile())
     const platform = nodeServices
+    const config = yield* harvestConfig(args, env, patternsFile()).pipe(Effect.provide(platform))
     const stateDir = absolutePath(config.stateDir, env)
     const logger = vaultLoggerLive(stateDir).pipe(Layer.provide(platform))
     const lists = IdentityListsLive.pipe(Layer.provide(logger), Layer.provide(platform))

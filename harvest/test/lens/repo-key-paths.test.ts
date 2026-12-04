@@ -6,24 +6,26 @@ import { emptyLens } from "../../src/lens/model/lens-document.ts"
 import { noteRelativePath } from "../../src/vault/note-path.ts"
 import { TODAY } from "./support/run.ts"
 
+const OWNER = "Example-Org"
 const REPO = "Example-Repo"
 
 describe("repo key paths", () => {
-  test("Example-Repo lands in example-repo and its note links resolve", () => {
-    expect(harvestFile("/state", REPO, 12)).toBe(path.resolve("/state/harvest/example-repo-12.json"))
-    expect(briefFile("/vault", REPO, 12)).toBe(
-      path.resolve("/vault/20-Projects/example-repo/reviews/example-repo-pr-12-brief.md"),
+  test("Example-Repo lands under its owner and its note links use the flat key", () => {
+    const project = "example-org/example-repo"
+    expect(harvestFile("/state", project, 12)).toBe(path.resolve("/state/harvest/example-org/example-repo-12.json"))
+    expect(briefFile("/vault", project, 12)).toBe(
+      path.resolve("/vault/20-Projects/example-org/example-repo/reviews/example-org--example-repo-pr-12-brief.md"),
     )
-    expect(lensJsonFile("/vault", REPO)).toBe(path.resolve("/vault/20-Projects/example-repo/review-lens.json"))
-    expect(lensMdFile("/vault", REPO)).toBe(path.resolve("/vault/20-Projects/example-repo/review-lens.md"))
-    expect(batchInFile("/state", REPO, 1)).toBe(path.resolve("/state/lens/example-repo-1.in.json"))
-    const note = noteRelativePath(REPO, 12)
+    expect(lensJsonFile("/vault", project)).toBe(path.resolve("/vault/20-Projects/example-org/example-repo/review-lens.json"))
+    expect(lensMdFile("/vault", project)).toBe(path.resolve("/vault/20-Projects/example-org/example-repo/review-lens.md"))
+    expect(batchInFile("/state", project, 1)).toBe(path.resolve("/state/lens/example-org/example-repo-1.in.json"))
+    const note = noteRelativePath(OWNER, REPO, 12)
     const page = renderLens({
-      ...emptyLens(REPO, TODAY),
+      ...emptyLens(project, TODAY),
       decisions: [{ id: "d-1", statement: "Keep it.", date: TODAY, pr: 12, scopes: [] }],
     }, undefined, TODAY)
-    expect(note).toBe("20-Projects/example-repo/reviews/example-repo-pr-12.md")
-    expect(page).toContain("# Review lens — Example-Repo")
+    expect(note).toBe("20-Projects/example-org/example-repo/reviews/example-org--example-repo-pr-12.md")
+    expect(page).toContain("# Review lens — example-org/example-repo")
     expect(page).toContain(`[[${path.basename(note, ".md")}]]`)
   })
 })

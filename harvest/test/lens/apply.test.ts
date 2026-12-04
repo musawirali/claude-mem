@@ -8,7 +8,7 @@ import { emptyLens } from "../../src/lens/model/lens-document.ts"
 import type { LensDocument } from "../../src/lens/model/lens-document.ts"
 import { PREVIOUS } from "./fixtures/sample-lens.ts"
 import { digest, makeHome, readText, removeHome, writeText, type Home } from "./support/home.ts"
-import { OWNER, REPO, prepareChanged, writeHarvest } from "./support/sample.ts"
+import { OWNER, PROJECT, REPO, prepareChanged, writeHarvest } from "./support/sample.ts"
 import { isInvalid, runFail, runLens, TODAY } from "./support/run.ts"
 
 describe("apply", () => {
@@ -16,7 +16,7 @@ describe("apply", () => {
     const home = await makeHome()
     try {
       await writeHarvest(home, REPO, 10, "2026-12-01")
-      await writeText(lensMdFile(home.vault, REPO), PREVIOUS)
+      await writeText(lensMdFile(home.vault, PROJECT), PREVIOUS)
       const prepared = await prepareChanged(home, [`${OWNER}/${REPO}#10`])
       const batch = prepared.batches[0] ?? stop("no batch")
       const inText = await readText(batch.in)
@@ -26,20 +26,20 @@ describe("apply", () => {
       expect(first.rules).toEqual({ active: 0, candidates: 1, weakened: 0 })
       expect(first.decisions).toBe(0)
       expect(first.tuning).toBe(0)
-      const json = await readText(lensJsonFile(home.vault, REPO))
-      const markdown = await readText(lensMdFile(home.vault, REPO))
+      const json = await readText(lensJsonFile(home.vault, PROJECT))
+      const markdown = await readText(lensMdFile(home.vault, PROJECT))
       expect(first.bytes).toBe(new TextEncoder().encode(markdown).byteLength)
       expect(markdown).toContain("## My rules\n- Check the lock order.  \n### Nested\nkeep this trailing space \n\n")
       expect(markdown.includes("## Other")).toBe(false)
       await writeText(batch.in, inText)
       await writeText(batch.out, outText)
       await runLens(apply(home, batch.in))
-      expect(await readText(lensJsonFile(home.vault, REPO))).toBe(json)
-      expect(await readText(lensMdFile(home.vault, REPO))).toBe(markdown)
+      expect(await readText(lensJsonFile(home.vault, PROJECT))).toBe(json)
+      expect(await readText(lensMdFile(home.vault, PROJECT))).toBe(markdown)
       await writeText(batch.in, inText)
       await writeText(batch.out, pretty(validOut("conceded")))
       await runLens(apply(home, batch.in))
-      const replaced = await readText(lensJsonFile(home.vault, REPO))
+      const replaced = await readText(lensJsonFile(home.vault, PROJECT))
       expect(replaced.includes("\"outcome\": \"conceded\"")).toBe(true)
       expect(replaced.includes("\"outcome\": \"held\"")).toBe(false)
     } finally {
@@ -51,14 +51,14 @@ describe("apply", () => {
     const home = await makeHome()
     try {
       await writeHarvest(home, REPO, 11, "2026-12-02")
-      const existing = emptyLens(REPO, TODAY)
-      await writeText(lensJsonFile(home.vault, REPO), encodeLens(existing))
-      await writeText(lensMdFile(home.vault, REPO), PREVIOUS)
+      const existing = emptyLens(PROJECT, TODAY)
+      await writeText(lensJsonFile(home.vault, PROJECT), encodeLens(existing))
+      await writeText(lensMdFile(home.vault, PROJECT), PREVIOUS)
       const prepared = await prepareChanged(home, [`${OWNER}/${REPO}#11`])
       const batch = prepared.batches[0] ?? stop("no batch")
       await writeText(batch.out, pretty(validOut("held", 11, "2026-12-02")))
       await runLens(apply(home, batch.in))
-      const markdown = await readText(lensMdFile(home.vault, REPO))
+      const markdown = await readText(lensMdFile(home.vault, PROJECT))
       expect(markdown).toContain("keep this trailing space \n\n")
       expect(markdown.includes("# leftover")).toBe(false)
     } finally {
@@ -82,13 +82,13 @@ describe("apply", () => {
       const outText = pretty(validOut("held", 10, "2023-12-03"))
       await writeText(batch.out, outText)
       await runLens(apply(home, batch.in))
-      const json = await readText(lensJsonFile(home.vault, REPO))
+      const json = await readText(lensJsonFile(home.vault, PROJECT))
       expect(json).toContain("Check transactions.")
       expect(json).toContain("\"rule\": 2")
       await writeText(batch.in, inText)
       await writeText(batch.out, outText)
       await runLens(apply(home, batch.in))
-      expect(await readText(lensJsonFile(home.vault, REPO))).toBe(json)
+      expect(await readText(lensJsonFile(home.vault, PROJECT))).toBe(json)
     } finally {
       await removeHome(home)
     }
@@ -101,7 +101,7 @@ describe("apply", () => {
       const prepared = await prepareChanged(home, [`${OWNER}/${REPO}#10`])
       const batch = prepared.batches[0] ?? stop("no batch")
       await runFail(apply(home, batch.in))
-      expect(countOf(JSON.parse(await readText(attemptsPath(home.state))), `${REPO}#10`)).toBe(1)
+      expect(countOf(JSON.parse(await readText(attemptsPath(home.state))), `${PROJECT}#10`)).toBe(1)
       await writeText(pendingPath(home.state), `${OWNER}/acme-web#8\n${OWNER}/${REPO}#10\n`)
       await writeText(batch.out, pretty(validOut("held")))
       await runLens(apply(home, batch.in))
@@ -119,18 +119,18 @@ describe("apply", () => {
       const missing = await runFail(apply(home, inPath(home)))
       if (!isInvalid(missing)) throw new Error(shown(missing))
       expect(missing.reason).toContain("missing out file")
-      expect(countOf(JSON.parse(await readText(attemptsPath(home.state))), `${REPO}#10`)).toBe(1)
+      expect(countOf(JSON.parse(await readText(attemptsPath(home.state))), `${PROJECT}#10`)).toBe(1)
       await writeText(outPath(home), "not json")
       const bad = await runFail(apply(home, inPath(home)))
       if (!isInvalid(bad)) throw new Error(shown(bad))
       expect(bad.reason).toContain("invalid JSON")
-      expect(countOf(JSON.parse(await readText(attemptsPath(home.state))), `${REPO}#10`)).toBe(2)
+      expect(countOf(JSON.parse(await readText(attemptsPath(home.state))), `${PROJECT}#10`)).toBe(2)
       await writeText(outPath(home), "x".repeat(OUT_MAX_BYTES + 1))
       const huge = await runFail(apply(home, inPath(home)))
       if (!isInvalid(huge)) throw new Error(shown(huge))
       expect(huge.reason).toContain(`exceeds ${OUT_MAX_BYTES}`)
       expect(huge.reason.includes("invalid JSON")).toBe(false)
-      expect(await readText(lensJsonFile(home.vault, REPO)).catch(() => "")).toBe("")
+      expect(await readText(lensJsonFile(home.vault, PROJECT)).catch(() => "")).toBe("")
     } finally {
       await removeHome(home)
     }
@@ -139,7 +139,7 @@ describe("apply", () => {
   test("rejects a hyphenated repo prefix and a .. repo without writing the lens", async () => {
     const home = await makeHome()
     try {
-      const mismatched = path.join(home.state, "lens", "example-repo-api-1.in.json")
+      const mismatched = path.join(home.state, "lens", OWNER, "example-repo-api-1.in.json")
       await writeText(mismatched, pretty(standardIn()))
       await writeText(mismatched.replace(".in.json", ".out.json"), pretty(baseOut([])))
       const prefix = await runFail(apply(home, mismatched))
@@ -154,7 +154,7 @@ describe("apply", () => {
       const parent = await runFail(apply(home, escaped))
       if (!isInvalid(parent)) throw new Error(shown(parent))
       expect(await readText(path.join(home.vault, "review-lens.json")).catch(() => "")).toBe("")
-      expect(await readText(lensJsonFile(home.vault, REPO)).catch(() => "")).toBe("")
+      expect(await readText(lensJsonFile(home.vault, PROJECT)).catch(() => "")).toBe("")
     } finally {
       await removeHome(home)
     }
@@ -164,7 +164,7 @@ describe("apply", () => {
     const home = await makeHome()
     try {
       const seed: LensDocument = {
-        ...emptyLens(REPO, TODAY),
+        ...emptyLens(PROJECT, TODAY),
         rules: [{
           id: "r-1",
           statement: "Keep.",
@@ -172,19 +172,19 @@ describe("apply", () => {
         }],
         nextIds: { rule: 6, decision: 6, tuning: 1 },
       }
-      await writeText(lensJsonFile(home.vault, REPO), encodeLens(seed))
+      await writeText(lensJsonFile(home.vault, PROJECT), encodeLens(seed))
       const input = seenInput()
       const output = seenOutput()
       await writeText(inPath(home), pretty(input))
       await writeText(outPath(home), pretty(output))
       await runLens(apply(home, inPath(home)))
-      const once = await readText(lensJsonFile(home.vault, REPO))
+      const once = await readText(lensJsonFile(home.vault, PROJECT))
       expect(once).toContain("Combined.")
       expect(once).toContain("Newer.")
       await writeText(inPath(home), pretty(input))
       await writeText(outPath(home), pretty(output))
       await runLens(apply(home, inPath(home)))
-      expect(await readText(lensJsonFile(home.vault, REPO))).toBe(once)
+      expect(await readText(lensJsonFile(home.vault, PROJECT))).toBe(once)
     } finally {
       await removeHome(home)
     }
@@ -199,7 +199,7 @@ describe("apply", () => {
       const logged = await capture(() => runLens(apply(home, inPath(home))))
       expect(logged.stderr).toContain("ERROR bad pending line: nope")
       expect(await readText(pendingPath(home.state))).toBe(`${OWNER}/other-repo#8\n`)
-      expect(await readText(lensJsonFile(home.vault, REPO))).toContain(`"repo": "${REPO}"`)
+      expect(await readText(lensJsonFile(home.vault, PROJECT))).toContain(`"repo": "${PROJECT}"`)
       expect(await readText(attemptsPath(home.state)).catch(() => "")).toBe("")
     } finally {
       await removeHome(home)
@@ -214,9 +214,9 @@ describe("apply", () => {
       await writeText(inPath(home), pretty(input))
       await writeText(outPath(home), pretty(output))
       const logged = await capture(() => runLens(apply(home, inPath(home))))
-      expect(logged.stderr).toContain(`left out 2 decisions for ${REPO}#10`)
-      const json = await readText(lensJsonFile(home.vault, REPO))
-      const markdown = await readText(lensMdFile(home.vault, REPO))
+      expect(logged.stderr).toContain(`left out 2 decisions for ${PROJECT}#10`)
+      const json = await readText(lensJsonFile(home.vault, PROJECT))
+      const markdown = await readText(lensMdFile(home.vault, PROJECT))
       expect(json).toContain("First.")
       expect(json).toContain("Second.")
       expect(json.includes("Third.")).toBe(false)
@@ -226,8 +226,8 @@ describe("apply", () => {
       await writeText(inPath(home), pretty(input))
       await writeText(outPath(home), pretty(output))
       await runLens(apply(home, inPath(home)))
-      expect(await readText(lensJsonFile(home.vault, REPO))).toBe(json)
-      expect(await readText(lensMdFile(home.vault, REPO))).toBe(markdown)
+      expect(await readText(lensJsonFile(home.vault, PROJECT))).toBe(json)
+      expect(await readText(lensMdFile(home.vault, PROJECT))).toBe(markdown)
     } finally {
       await removeHome(home)
     }
@@ -239,7 +239,7 @@ const expectRejected = async (item: Rejection): Promise<void> => {
   const home = await makeHome()
   try {
     if (item.seed !== undefined) {
-      await writeText(lensJsonFile(home.vault, REPO), encodeLens(item.seed))
+      await writeText(lensJsonFile(home.vault, PROJECT), encodeLens(item.seed))
     }
     await writeText(inPath(home), pretty(item.input ?? standardIn()))
     await writeText(outPath(home), pretty(item.output))
@@ -256,7 +256,7 @@ const expectRejected = async (item: Rejection): Promise<void> => {
     expect(await readText(outPath(home)), item.name).toBe(outBefore)
     const attempts: unknown = JSON.parse(await readText(attemptsPath(home.state)))
     for (const pr of prNumbers(item.input ?? standardIn())) {
-      expect(countOf(attempts, `${REPO}#${pr}`), item.name).toBe(1)
+      expect(countOf(attempts, `${PROJECT}#${pr}`), item.name).toBe(1)
     }
   } finally {
     await removeHome(home)
@@ -274,7 +274,7 @@ interface Rejection {
 
 /** The batch input used when a case does not supply its own. */
 const standardIn = (): unknown => ({
-  repo: REPO,
+  repo: PROJECT,
   lens: { rules: [], decisions: [], tuning: [] },
   prs: [prEntry(10, "2026-12-01")],
 })
@@ -297,7 +297,7 @@ const validOut = (
   pr = 10,
   date = "2026-12-01",
 ): unknown => ({
-  repo: REPO,
+  repo: PROJECT,
   prs: [{
     pr,
     date,
@@ -325,12 +325,12 @@ const rejections = (): readonly Rejection[] => [
   { name: "inferred style", reason: "inferred style", output: baseOut([newStyle("inferred")]) },
   { name: "inferred style on a style line", reason: "inferred style", seed: styleLine(), output: baseOut([tuningItem("t-1", "inferred")]) },
   { name: "bad enum", reason: "outcome", output: baseOut([{ type: "rule", newKey: "n1", statement: "X.", outcome: "maybe", source: "organic" }]) },
-  { name: "repo mismatch", reason: "does not match", output: { ...baseOut([]), repo: "other" } },
-  { name: "lens repo mismatch", reason: "lens repo", seed: emptyLens("other", TODAY), output: baseOut([]) },
+  { name: "repo mismatch", reason: "does not match", output: { ...baseOut([]), repo: "globex/other" } },
+  { name: "lens repo mismatch", reason: "lens repo", seed: emptyLens("example-org/other", TODAY), output: baseOut([]) },
   { name: "duplicate item", reason: "duplicate rule:r-1", seed: keepOnly(), output: baseOut([ruleItem("r-1"), ruleItem("r-1")]) },
   { name: "newKey conflict", reason: "two statements", input: twoPrs(), output: conflictingKeys() },
   { name: "cites a dropped rule", reason: "which this file drops", seed: twoRules(), output: dropAndCite() },
-  { name: "missing rewords", reason: "rewords", output: { repo: REPO, prs: [itemPr(10)], merges: [] } },
+  { name: "missing rewords", reason: "rewords", output: { repo: PROJECT, prs: [itemPr(10)], merges: [] } },
   { name: "excess field", reason: "extra", output: { ...baseOut([]), extra: true } },
   { name: "whitespace statement", reason: "whitespace", output: baseOut([newRule("   ")]) },
   { name: "newline statement", reason: "one line", output: baseOut([newRule("Check.\nMore")]) },
@@ -352,7 +352,7 @@ const rejections = (): readonly Rejection[] => [
 
 /** Two input PRs, so a missing one can be detected. */
 const twoPrs = (): unknown => ({
-  repo: REPO,
+  repo: PROJECT,
   lens: { rules: [], decisions: [], tuning: [] },
   prs: [prEntry(10, "2026-12-01"), prEntry(11, "2026-12-02")],
 })
@@ -367,7 +367,7 @@ interface OutFile {
 
 /** Four decisions with a rule between the first and the second. Only the first two decisions are kept. */
 const decisionOut = (): unknown => ({
-  repo: REPO,
+  repo: PROJECT,
   prs: [{
     pr: 10,
     date: "2026-12-01",
@@ -385,7 +385,7 @@ const decisionOut = (): unknown => ({
 
 /** An output shell around one PR's items. */
 const baseOut = (items: readonly unknown[]): OutFile => ({
-  repo: REPO,
+  repo: PROJECT,
   prs: [{ pr: 10, date: "2026-12-01", items }],
   rewords: [],
   merges: [],
@@ -393,7 +393,7 @@ const baseOut = (items: readonly unknown[]): OutFile => ({
 
 /** An output shell around complete PR objects. */
 const file = (prs: readonly unknown[]): unknown => ({
-  repo: REPO,
+  repo: PROJECT,
   prs,
   rewords: [],
   merges: [],
@@ -441,7 +441,7 @@ const bothRuleFields = (): unknown => ({
 
 /** A merge that names keep and drop, with an empty PR. */
 const mergeOut = (keep: string, drop: readonly string[]): unknown => ({
-  repo: REPO,
+  repo: PROJECT,
   prs: [itemPr(10)],
   rewords: [],
   merges: [{ keep, drop, statement: "Combined." }],
@@ -449,7 +449,7 @@ const mergeOut = (keep: string, drop: readonly string[]): unknown => ({
 
 /** The same newKey with two statements. */
 const conflictingKeys = (): unknown => ({
-  repo: REPO,
+  repo: PROJECT,
   prs: [
     { pr: 10, date: "2026-12-01", items: [{ type: "rule", newKey: "n1", statement: "One.", outcome: "held", source: "organic" }] },
     { pr: 11, date: "2026-12-02", items: [{ type: "rule", newKey: "n1", statement: "Two.", outcome: "held", source: "organic" }] },
@@ -460,7 +460,7 @@ const conflictingKeys = (): unknown => ({
 
 /** A merge that drops r-2 while an item still cites it. */
 const dropAndCite = (): unknown => ({
-  repo: REPO,
+  repo: PROJECT,
   prs: [{ pr: 10, date: "2026-12-01", items: [ruleItem("r-2")] }],
   rewords: [],
   merges: [{ keep: "r-1", drop: ["r-2"], statement: "Combined." }],
@@ -468,14 +468,14 @@ const dropAndCite = (): unknown => ({
 
 /** A lens that has r-1 only. */
 const keepOnly = (): LensDocument => ({
-  ...emptyLens(REPO, TODAY),
+  ...emptyLens(PROJECT, TODAY),
   rules: [{ id: "r-1", statement: "Keep.", evidence: [{ pr: 1, date: "2026-12-01", outcome: "held", source: "organic" }] }],
   nextIds: { rule: 2, decision: 1, tuning: 1 },
 })
 
 /** A lens with r-1 and r-2. */
 const twoRules = (): LensDocument => ({
-  ...emptyLens(REPO, TODAY),
+  ...emptyLens(PROJECT, TODAY),
   rules: [
     { id: "r-1", statement: "Keep.", evidence: [{ pr: 1, date: "2026-12-01", outcome: "held", source: "organic" }] },
     { id: "r-2", statement: "Drop.", evidence: [{ pr: 2, date: "2026-12-01", outcome: "held", source: "organic" }] },
@@ -503,7 +503,7 @@ const newTuning = (newKey: string): unknown => ({
 
 /** Two merge instructions, each with the same statement. */
 const twoMerges = (merges: readonly { readonly keep: string; readonly drop: readonly string[] }[]): unknown => ({
-  repo: REPO,
+  repo: PROJECT,
   prs: [itemPr(10)],
   rewords: [],
   merges: merges.map((merge) => ({ ...merge, statement: "Combined." })),
@@ -511,7 +511,7 @@ const twoMerges = (merges: readonly { readonly keep: string; readonly drop: read
 
 /** A reword of the rule a merge also keeps. */
 const rewordAndMerge = (): unknown => ({
-  repo: REPO,
+  repo: PROJECT,
   prs: [itemPr(10)],
   rewords: [{ ruleId: "r-1", statement: "Clearer." }],
   merges: [{ keep: "r-1", drop: ["r-2"], statement: "Combined." }],
@@ -519,7 +519,7 @@ const rewordAndMerge = (): unknown => ({
 
 /** Three live rules, so a chained merge can name each of them. */
 const threeRules = (): LensDocument => ({
-  ...emptyLens(REPO, TODAY),
+  ...emptyLens(PROJECT, TODAY),
   rules: [1, 2, 3].map((number) => ({
     id: `r-${number}`,
     statement: `Rule ${number}.`,
@@ -536,13 +536,13 @@ const highRuleCounter = (): LensDocument => ({
 
 /** No d-2, but the counter is past it. */
 const highDecisionCounter = (): LensDocument => ({
-  ...emptyLens(REPO, TODAY),
+  ...emptyLens(PROJECT, TODAY),
   nextIds: { rule: 1, decision: 6, tuning: 1 },
 })
 
 /** A batch whose lens section still shows the ids a previous apply deleted. */
 const seenInput = (): unknown => ({
-  repo: REPO,
+  repo: PROJECT,
   lens: {
     rules: [
       { id: "r-1", statement: "Keep.", status: "active", prs: 1 },
@@ -556,7 +556,7 @@ const seenInput = (): unknown => ({
 
 /** A merge and a replacement that cite those shown ids. */
 const seenOutput = (): unknown => ({
-  repo: REPO,
+  repo: PROJECT,
   prs: [{
     pr: 10,
     date: "2026-12-01",
@@ -603,7 +603,7 @@ const countOf = (value: unknown, key: string): number | undefined => {
 
 /** A skip line the classifier must not extend with inferred evidence. */
 const skipLine = (): LensDocument => ({
-  ...emptyLens(REPO, TODAY),
+  ...emptyLens(PROJECT, TODAY),
   tuning: [{
     id: "t-1",
     kind: "skip",
@@ -615,7 +615,7 @@ const skipLine = (): LensDocument => ({
 
 /** A lens whose only tuning line is a style line. */
 const styleLine = (): LensDocument => ({
-  ...emptyLens(REPO, TODAY),
+  ...emptyLens(PROJECT, TODAY),
   tuning: [{
     id: "t-1",
     kind: "style",
@@ -645,10 +645,10 @@ const apply = (home: Home, batchFile: string) =>
   lensApply({ batchFile, vaultDir: home.vault, stateDir: home.state })
 
 /** Absolute batch input path. */
-const inPath = (home: Home): string => path.join(home.state, "lens", `${REPO}-1.in.json`)
+const inPath = (home: Home): string => path.join(home.state, "lens", OWNER, `${REPO}-1.in.json`)
 
-/** Absolute batch output path. */
-const outPath = (home: Home): string => path.join(home.state, "lens", `${REPO}-1.out.json`)
+/** The out file next to {@link inPath}. */
+const outPath = (home: Home): string => path.join(home.state, "lens", OWNER, `${REPO}-1.out.json`)
 
 /** Pretty JSON with a trailing newline. */
 const pretty = (value: unknown): string => `${JSON.stringify(value, null, 2)}\n`

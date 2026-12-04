@@ -54,7 +54,7 @@ function doc(number: number, files: readonly string[], bodies: readonly { readon
 function styleLens(): LensDocument {
   return {
     version: 1,
-    repo: "widget",
+    repo: "acme/widget",
     updatedAt: TODAY,
     rules: [],
     decisions: [],
@@ -90,7 +90,7 @@ function scopedLens(): LensDocument {
 function lens(): LensDocument {
   return {
     version: 1,
-    repo: "widget",
+    repo: "acme/widget",
     updatedAt: TODAY,
     rules: [{
       id: "r-1",
@@ -129,8 +129,8 @@ describe("context memory", () => {
   test("file rules and decisions follow path overlap, and a missing lens is empty", () => {
     const docs = [doc(14, ["src/other.ts"], []), doc(3, ["README.md"], [])]
     const current = ["src/app.ts"]
-    expect(fileLens(null, docs, current, "widget", TODAY)).toEqual({ fileRules: [], fileDecisions: [] })
-    const found = fileLens(lens(), docs, current, "widget", TODAY)
+    expect(fileLens(null, docs, current, "acme", "widget", TODAY)).toEqual({ fileRules: [], fileDecisions: [] })
+    const found = fileLens(lens(), docs, current, "acme", "widget", TODAY)
     expect(found.fileRules.map((rule) => rule.id)).toEqual(["r-1"])
     expect(found.fileRules[0]?.status).toBe("candidate")
     expect(found.fileRules[0]?.prs).toBe(1)
@@ -141,14 +141,14 @@ describe("context memory", () => {
     const docs = [doc(14, ["src/other.ts"], []), doc(9, ["README.md"], [])]
     const current = ["src/app.ts"]
     const document = scopedLens()
-    const found = fileLens(document, docs, current, "widget", TODAY, ["apps/web"])
+    const found = fileLens(document, docs, current, "acme", "widget", TODAY, ["apps/web"])
     expect(found.fileDecisions.map((decision) => decision.id)).toEqual(["d-4", "d-1", "d-3"])
   })
 
   test("an empty scope list keeps a scoped decision that overlaps files", () => {
     const docs = [doc(14, ["src/other.ts"], []), doc(9, ["README.md"], [])]
     const current = ["src/app.ts"]
-    const found = fileLens(scopedLens(), docs, current, "widget", TODAY, [])
+    const found = fileLens(scopedLens(), docs, current, "acme", "widget", TODAY, [])
     expect(found.fileDecisions.map((decision) => decision.id)).toEqual(["d-2", "d-1", "d-3"])
   })
 
@@ -162,7 +162,7 @@ describe("context memory", () => {
         { id: "d-parent", statement: "Same folder.", date: "2026-12-03", pr: 9, scopes: ["apps/web"] },
       ],
     }
-    const found = fileLens(document, docs, current, "widget", TODAY, ["apps/api"])
+    const found = fileLens(document, docs, current, "acme", "widget", TODAY, ["apps/api"])
     expect(found.fileDecisions.map((decision) => decision.id)).toEqual(["d-exact"])
   })
 
@@ -178,7 +178,7 @@ describe("context memory", () => {
       doc(16, ["src/app.ts"], [{ who: "me", body: long, at: "2026-07-01T00:00:00Z" }]),
       doc(99, ["src/app.ts"], [{ who: "me", body: "another repo is not part of this voice", at: "2026-12-02T00:00:00Z" }]),
     ]
-    const voice = myVoice(docs, "widget", 12)
+    const voice = myVoice(docs, "acme", "widget", 12)
     expect(voice.map((line) => line.pr)).toEqual([16, 14])
     expect(voice[0]?.body.length).toBe(VOICE_MAX_CHARS)
     expect(voice[1]?.body).toBe("the newer comment is the one that is kept")
@@ -188,12 +188,12 @@ describe("context memory", () => {
     const root = mkdtempSync(join(tmpdir(), "harvest-lens-"))
     const lines: string[] = []
     const logger = Layer.succeed(VaultLogger, { log: (message) => Effect.sync(() => { lines.push(message) }) })
-    const run = (vault: string) => Effect.runPromise(readRepoLens(vault, "widget").pipe(
+    const run = (vault: string) => Effect.runPromise(readRepoLens(vault, "acme/widget").pipe(
       Effect.provide(Layer.mergeAll(logger, nodeServices)),
     ))
     try {
       expect(await run(root)).toBeNull()
-      const file = join(root, "20-Projects", "widget", "review-lens.json")
+      const file = join(root, "20-Projects", "acme", "widget", "review-lens.json")
       mkdirSync(join(file, ".."), { recursive: true })
       writeFileSync(file, "{")
       expect(await run(root)).toBeNull()

@@ -1,5 +1,6 @@
 import type { HarvestedActivity } from "../domain/harvested-activity.ts"
 import type { PullRequestRecord } from "../domain/pull-request-record.ts"
+import { projectKey } from "../identity/project-key.ts"
 import { oneLine } from "./one-line.ts"
 import { quoteYaml, yamlScalar } from "./yaml-quote.ts"
 
@@ -13,7 +14,7 @@ export function renderFrontmatter(pr: PullRequestRecord, activity: HarvestedActi
     "---",
     `title: ${title}`,
     "type: pr-review",
-    `project: ${yamlScalar(pr.repo)}`,
+    `project: ${yamlScalar(projectKey(pr.owner, pr.repo))}`,
     `repo: ${yamlScalar(`${pr.owner}/${pr.repo}`)}`,
     `pr: ${pr.number}`,
     `url: ${yamlScalar(pr.url)}`,

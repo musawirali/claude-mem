@@ -17,9 +17,9 @@ The bundle is `plugin/dist/harvest.mjs`. It is one ESM file, dependencies inline
 node plugin/dist/harvest.mjs [sync|context|queue|lens prepare|lens apply]
 ```
 
-No subcommand means `sync`. `--vault`, `--state`, and `--org` are optional. Each setting resolves `VAULT_*`, then `CLAUDE_PLUGIN_OPTION_*`, then the default in `docs/CONTRACTS.md` §1. A leading `~` is expanded.
+No subcommand means `sync`. `--vault`, `--state`, and `--org` are optional. Vault and org resolve the flag, then `VAULT_*`, then `config.json` in the state directory, then the default in `docs/CONTRACTS.md` §1. The other settings stay env-only. A leading `~` is expanded.
 
-`sync` writes `20-Projects/<repo>/reviews/<repo>-pr-<n>.md` and `<state>/harvest/<repo>-<n>.json`. It is the only writer of those notes. `context` and `queue` print the JSON in §2b and §2c. `lens prepare` and `lens apply` call the lens effects and print their JSON.
+`sync` writes `20-Projects/<owner>/<repo>/reviews/<owner>--<repo>-pr-<n>.md` and `<state>/harvest/<owner>/<repo>-<n>.json`. It is the only writer of those notes. `context` and `queue` print the JSON in §2b and §2c. `lens prepare` and `lens apply` call the lens effects and print their JSON.
 
 ## Libraries
 

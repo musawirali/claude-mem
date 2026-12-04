@@ -19,7 +19,7 @@ export const WORKSPACES_KEY = "workspaces"
 /** The only Cargo line that marks a workspace. `[workspace.package]` does not. */
 export const CARGO_WORKSPACE_LINE = "[workspace]"
 
-/** Suffix stripped from a remote's last segment, matched case-insensitively. */
+/** One trailing suffix stripped from a remote URL, after ASCII lowercasing. */
 export const GIT_SUFFIX = ".git"
 
 /** Logged once when either shared identity list is missing. */

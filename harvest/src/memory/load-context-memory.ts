@@ -1,5 +1,6 @@
 import { Clock, Effect, FileSystem, Path } from "effect"
 import type { PullRequestRecord } from "../domain/pull-request-record.ts"
+import { projectKey } from "../identity/project-key.ts"
 import { VaultLogger } from "../log/vault-logger.ts"
 import type { HarvestedPr } from "../model/harvested-pr.ts"
 import { fileLens } from "./file-lens.ts"
@@ -23,16 +24,17 @@ export function loadContextMemory(
   return Effect.gen(function* () {
     const nowMs = yield* Clock.currentTimeMillis
     const today = new Date(nowMs).toISOString().slice(0, 10)
-    const lens = yield* readRepoLens(vaultDir, record.repo)
-    const feedback = yield* recentFeedback(vaultDir, record.repo, today, lens)
+    const project = projectKey(record.owner, record.repo)
+    const lens = yield* readRepoLens(vaultDir, project)
+    const feedback = yield* recentFeedback(vaultDir, record.owner, record.repo, today, lens)
     const files = record.files.map((file) => file.path)
-    const overlap = fileLens(lens?.document ?? null, docs, files, record.repo, today, scopes)
-    const notes = yield* projectNotes(vaultDir, record.repo, scopes)
+    const overlap = fileLens(lens?.document ?? null, docs, files, record.owner, record.repo, today, scopes)
+    const notes = yield* projectNotes(vaultDir, record.owner, record.repo, scopes)
     return {
       recentFeedback: feedback,
       fileRules: overlap.fileRules,
       fileDecisions: overlap.fileDecisions,
-      myVoice: myVoice(docs, record.repo, record.number),
+      myVoice: myVoice(docs, record.owner, record.repo, record.number),
       projectNotes: notes,
     }
   })

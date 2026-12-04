@@ -3,6 +3,7 @@ import { FEEDBACK_LIMIT, FEEDBACK_LOOKBACK_DAYS } from "../constants.ts"
 import { namesOrNone } from "../fs/names-or-none.ts"
 import { ageDays, utcMidnight } from "../lens/dates.ts"
 import { parseBrief } from "../lens/brief/parse-brief.ts"
+import { flatKey } from "../identity/project-key.ts"
 import { repoKey } from "../identity/repo-key.ts"
 import { PROJECTS_DIR, REVIEWS_DIR } from "../lens/constants.ts"
 import type { RecentFeedback } from "./context-fields.ts"
@@ -26,11 +27,12 @@ export interface FeedbackHit {
  */
 export function recentFeedback(
   vaultDir: string,
+  owner: string,
   repo: string,
   today: string,
   lens: BriefLens | null,
 ): Effect.Effect<readonly RecentFeedback[], never, FileSystem.FileSystem | Path.Path> {
-  return Effect.map(feedbackHits(vaultDir, repo), (hits) => selectFeedback(hits, lens, today))
+  return Effect.map(feedbackHits(vaultDir, owner, repo), (hits) => selectFeedback(hits, lens, today))
 }
 
 /**
@@ -65,16 +67,17 @@ function unabsorbed(hit: FeedbackHit, lens: BriefLens | null): boolean {
  */
 function feedbackHits(
   vaultDir: string,
+  owner: string,
   repo: string,
 ): Effect.Effect<readonly FeedbackHit[], never, FileSystem.FileSystem | Path.Path> {
   return Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem
     const path = yield* Path.Path
-    const directory = path.join(vaultDir, PROJECTS_DIR, repoKey(repo), REVIEWS_DIR)
+    const directory = path.join(vaultDir, PROJECTS_DIR, repoKey(owner), repoKey(repo), REVIEWS_DIR)
     const names = yield* namesOrNone(fs, directory)
     const hits: FeedbackHit[] = []
     for (const name of names) {
-      const pr = briefNumber(repo, name)
+      const pr = briefNumber(owner, repo, name)
       if (pr === null) continue
       const found = yield* hitsInFile(fs, path.join(directory, name), pr)
       for (const hit of found) hits.push(hit)
@@ -84,10 +87,10 @@ function feedbackHits(
 }
 
 /**
- * The pull-request number in `<repo>-pr-<n>-brief.md`, or null.
+ * The pull-request number in `<owner>--<repo>-pr-<n>-brief.md`, or null.
  */
-function briefNumber(repo: string, name: string): number | null {
-  const prefix = `${repoKey(repo)}-pr-`
+function briefNumber(owner: string, repo: string, name: string): number | null {
+  const prefix = `${flatKey(owner, repo)}-pr-`
   const suffix = "-brief.md"
   if (!name.startsWith(prefix) || !name.endsWith(suffix)) return null
   const digits = name.slice(prefix.length, name.length - suffix.length)

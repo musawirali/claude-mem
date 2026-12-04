@@ -3,6 +3,7 @@ import { utcMidnight } from "../dates.ts"
 import { invalid } from "../errors.ts"
 import { hashPrepared } from "../hash.ts"
 import { logError } from "../log.ts"
+import { sameProject } from "../../identity/project-key.ts"
 import { briefFile, harvestFile } from "../paths.ts"
 import { parseBrief } from "../brief/parse-brief.ts"
 import { parsePosted } from "../brief/parse-posted.ts"
@@ -14,6 +15,7 @@ import type { BriefSection, PostedComment } from "../model/batch-input.ts"
 import { HarvestedPr } from "../model/harvested-pr.ts"
 import type { LensDocument } from "../model/lens-document.ts"
 import type { PrRef } from "../pr-ref.ts"
+import { projectOf } from "../pr-ref.ts"
 import type { LensPrepareInput } from "../api.ts"
 
 /** Brief sections and posted comments read from one brief file. */
@@ -43,7 +45,7 @@ export const loadOne = (input: LensPrepareInput, ref: PrRef, document: LensDocum
     const brief = yield* readBriefs(input.vaultDir, ref)
     const built = buildPrEntry(harvested, brief.briefs, brief.posted)
     if (built._tag === "BadDate") {
-      return yield* invalid(`bad date ${built.failure.field} (${built.failure.value})`, harvestFile(input.stateDir, ref.repo, ref.number))
+      return yield* invalid(`bad date ${built.failure.field} (${built.failure.value})`, harvestFile(input.stateDir, projectOf(ref), ref.number))
     }
     const hash = hashPrepared(built.entry)
     if (document.processed[String(ref.number)] === hash) {
@@ -55,10 +57,10 @@ export const loadOne = (input: LensPrepareInput, ref: PrRef, document: LensDocum
 /** Reads the harvested JSON and checks it is the PR the changed line named. */
 const readHarvest = (input: LensPrepareInput, ref: PrRef) =>
   Effect.gen(function* () {
-    const file = harvestFile(input.stateDir, ref.repo, ref.number)
+    const file = harvestFile(input.stateDir, projectOf(ref), ref.number)
     const raw = yield* readJson(file)
     const harvested = yield* decodeLoose(HarvestedPr, raw, file)
-    if (harvested.owner !== ref.owner || harvested.repo !== ref.repo || harvested.number !== ref.number) {
+    if (!sameProject(harvested.owner, harvested.repo, ref.owner, ref.repo) || harvested.number !== ref.number) {
       return yield* invalid(`harvest file does not match ${ref.line}`, file)
     }
     return harvested
@@ -67,7 +69,7 @@ const readHarvest = (input: LensPrepareInput, ref: PrRef) =>
 /** Reads the brief file. A missing file contributes nothing. A bad post line is logged. */
 const readBriefs = (vaultDir: string, ref: PrRef) =>
   Effect.gen(function* () {
-    const file = briefFile(vaultDir, ref.repo, ref.number)
+    const file = briefFile(vaultDir, projectOf(ref), ref.number)
     const text = yield* readOptional(file)
     if (text === undefined) {
       return emptyBrief()

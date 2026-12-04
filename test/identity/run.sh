@@ -81,6 +81,77 @@ while IFS= read -r line || [ -n "$line" ]; do
   check "$(repo_name_from_remote "$url")" "$key" "remote [$url]"
 done <"$FIX/repo-keys.tsv"
 
+check "$(valid_key 'acme/shop')" "acme/shop" "project key"
+check "$(valid_key 'Acme/Shop')" "acme/shop" "project key case"
+check "$(valid_key '_local/_scratch')" "_local/_scratch" "local key"
+check "$(valid_key 'shop')" "" "one-segment key"
+check "$(valid_key 'a/b/c')" "" "three-part key"
+check "$(valid_key 'acme/../shop')" "" "dotdot key"
+check "$(valid_key '../shop')" "" "leading dotdot"
+check "$(valid_key 'acme/..')" "" "repo dotdot"
+check "$(valid_key 'acme/My Repo')" "" "space in key"
+check "$(valid_key 'acme / shop')" "" "spaces beside the slash"
+check "$(valid_key ' acme/shop ')" "acme/shop" "outer space on a key"
+check "$(repo_name_from_remote $'https://github.com/acme\nshop')" "" "newline between owner and repo"
+check "$(repo_name_from_remote $'https://github.com/x/acme\nshop')" "" "newline inside a longer path"
+check "$(repo_name_from_remote $'https://github.com/acme/shop\r')" "acme/shop" "trailing cr is whitespace"
+check "$(resolve_existing /)" "/" "physical root"
+old_home=$HOME
+HOME="$TMP/slashhome/"
+mkdir -p "$HOME"
+# shellcheck disable=SC2088 # the tilde is the input expand_tilde is given
+check "$(expand_tilde '~/vault')" "$TMP/slashhome/vault" "tilde drops a trailing slash on HOME"
+HOME=$old_home
+check "$(LC_ALL=en_US.UTF-8 valid_segment 'café')" "" "accented segment"
+
+# remote-order.tsv: case, remotes, gh-resolved names, key from remotes only.
+while IFS= read -r line || [ -n "$line" ]; do
+  case "$line" in
+    ""|\#*) continue ;;
+  esac
+  case "$line" in
+    *$'\t'*) ;;
+    *) fail "remote-order row has no tab: $line"; continue ;;
+  esac
+  label=${line%%$'\t'*}
+  rest=${line#*$'\t'}
+  remotes=${rest%%$'\t'*}
+  rest=${rest#*$'\t'}
+  bases=${rest%%$'\t'*}
+  want=${rest#*$'\t'}
+  rdir=$TMP/order-$label
+  rm -rf "$rdir"
+  git init -q "$rdir"
+  item_rest=$remotes
+  while [ -n "$item_rest" ]; do
+    case "$item_rest" in
+      *\;*) item=${item_rest%%;*}; item_rest=${item_rest#*;} ;;
+      *) item=$item_rest; item_rest= ;;
+    esac
+    [ -n "$item" ] || continue
+    rname=${item%%=*}
+    rurl=${item#*=}
+    git -C "$rdir" remote add "$rname" "$rurl"
+  done
+  base_rest=$bases
+  while [ -n "$base_rest" ]; do
+    case "$base_rest" in
+      *,*) bname=${base_rest%%,*}; base_rest=${base_rest#*,} ;;
+      *) bname=$base_rest; base_rest= ;;
+    esac
+    [ -n "$bname" ] || continue
+    git -C "$rdir" config "remote.$bname.gh-resolved" base
+  done
+  check "$(repo_key_from_remotes "$rdir")" "$want" "order $label"
+done <"$FIX/remote-order.tsv"
+
+ddir=$TMP/order-dash
+rm -rf "$ddir"
+git init -q "$ddir"
+git -C "$ddir" remote add -- -base 'git@github.com:acme/shop.git'
+git -C "$ddir" config 'remote.-base.gh-resolved' base
+check "$(repo_key_from_remotes "$ddir")" "acme/shop" "remote name starts with a dash"
+
 while IFS= read -r line || [ -n "$line" ]; do
   case "$line" in
     ""|\#*) continue ;;
@@ -114,17 +185,17 @@ check "$(scope_in_root "$FIX/tree" "apps/web" dir)" "apps/web" "directory apps/w
 check "$(scope_in_root "$FIX/tree" "apps/web" file)" "" "file path apps/web"
 
 mkdir -p "$TMP/notgit"
-check "$(repo_key_for "$TMP/notgit")" "_scratch" "outside git"
+check "$(repo_key_for "$TMP/notgit")" "_local/_scratch" "outside git"
 check "$(repo_root_for "$TMP/notgit")" "" "root outside git"
 
 git init -q "$TMP/Example-Repo"
-check "$(repo_key_for "$TMP/Example-Repo")" "example-repo" "uppercase checkout"
+check "$(repo_key_for "$TMP/Example-Repo")" "_local/example-repo" "uppercase checkout"
 
 git init -q "$TMP/My Repo"
-check "$(repo_key_for "$TMP/My Repo")" "_scratch" "unsafe checkout name"
+check "$(repo_key_for "$TMP/My Repo")" "_local/_scratch" "unsafe checkout name"
 
 git init -q --bare "$TMP/Shop.GIT"
-check "$(repo_key_for "$TMP/Shop.GIT")" "shop" "bare repo"
+check "$(repo_key_for "$TMP/Shop.GIT")" "_local/shop" "bare repo"
 
 git init -q "$TMP/seed"
 printf '%s\n' "a" >"$TMP/seed/README.md"
@@ -133,8 +204,8 @@ commit_repo "$TMP/seed"
 git clone -q --bare "$TMP/seed" "$TMP/shop"
 git -C "$TMP/shop" remote remove origin
 git -C "$TMP/shop" worktree add -q "$TMP/shop-wt" HEAD
-check "$(repo_key_for "$TMP/shop")" "shop" "bare repo without .git"
-check "$(repo_key_for "$TMP/shop-wt")" "shop" "worktree of a bare repo without .git"
+check "$(repo_key_for "$TMP/shop")" "_local/shop" "bare repo without .git"
+check "$(repo_key_for "$TMP/shop-wt")" "_local/shop" "worktree of a bare repo without .git"
 
 mono=$TMP/scoped
 mkdir -p "$mono"
@@ -149,20 +220,20 @@ check "$(scope_for_dir "$mono/apps/web/gone")" "apps/web" "deleted folder"
 
 git init -q "$TMP/up"
 git -C "$TMP/up" remote add upstream 'git@github.com:example-org/From-Up.git'
-check "$(repo_key_for "$TMP/up")" "from-up" "upstream remote"
+check "$(repo_key_for "$TMP/up")" "example-org/from-up" "upstream remote"
 
 git init -q "$TMP/Fallback"
 git -C "$TMP/Fallback" remote add origin 'https://github.com/example-org/My Repo.git'
-check "$(repo_key_for "$TMP/Fallback")" "fallback" "invalid origin falls back"
+check "$(repo_key_for "$TMP/Fallback")" "_local/fallback" "invalid origin falls back"
 
 git init -q "$TMP/mainrepo"
 printf '%s\n' "a" >"$TMP/mainrepo/README.md"
 git -C "$TMP/mainrepo" add README.md
 commit_repo "$TMP/mainrepo"
 git -C "$TMP/mainrepo" worktree add -q "$TMP/wt" HEAD
-check "$(repo_key_for "$TMP/wt")" "mainrepo" "worktree without origin"
+check "$(repo_key_for "$TMP/wt")" "_local/mainrepo" "worktree without origin"
 git -C "$TMP/wt" remote add origin 'git@github.com:example-org/example-repo.git'
-check "$(repo_key_for "$TMP/wt")" "example-repo" "worktree origin"
+check "$(repo_key_for "$TMP/wt")" "example-org/example-repo" "worktree origin"
 check "$(cd "$(repo_root_for "$TMP/wt")" && pwd -P)" "$(git -C "$TMP/wt" rev-parse --show-toplevel)" "worktree root"
 mkdir -p "$TMP/wt/apps/web"
 case "$TMP/wt/apps/web" in
@@ -179,7 +250,7 @@ printf '%s\n' "l" >"$TMP/libshop/README.md"
 git -C "$TMP/libshop" add README.md
 commit_repo "$TMP/libshop"
 if git -C "$TMP/super" -c protocol.file.allow=always submodule add -q "$TMP/libshop" libs/libshop; then
-  check "$(repo_key_for "$TMP/super/libs/libshop")" "libshop" "submodule checkout"
+  check "$(repo_key_for "$TMP/super/libs/libshop")" "_local/libshop" "submodule checkout"
 else
   fail "could not add a local submodule"
 fi

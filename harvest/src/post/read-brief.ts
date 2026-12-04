@@ -31,10 +31,10 @@ export function readBrief(
 }
 
 /**
- * Absolute path of `20-Projects/<repo>/reviews/<repo>-pr-<n>-brief.md`.
+ * Absolute path of `20-Projects/<owner>/<repo>/reviews/<owner>--<repo>-pr-<n>-brief.md`.
  */
 function briefFile(path: Path.Path, vaultDir: string, pr: PrRef): string {
-  return path.join(vaultDir, ...briefRelativePath(pr.repo, pr.number).split("/"))
+  return path.join(vaultDir, ...briefRelativePath(pr.owner, pr.repo, pr.number).split("/"))
 }
 
 /**

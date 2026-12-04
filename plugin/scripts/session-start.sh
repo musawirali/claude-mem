@@ -283,6 +283,10 @@ build_context() {
   mkdir -p "$PART_DIR" || return 1
   PART_N=0
   project=$(repo_key_for "$HOOK_CWD")
+  project=$(valid_key "$project")
+  if [ -z "$project" ]; then
+    project=_local/_scratch
+  fi
   scope=$(scope_for_dir "$HOOK_CWD" 2>/dev/null || true)
   scope=$(clean_scope "$scope")
 

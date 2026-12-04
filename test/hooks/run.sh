@@ -373,7 +373,7 @@ reset_case
   . "$SCRIPTS/lib.sh"
   plain=$ROOT/not-a-repo
   mkdir -p "$plain"
-  [ "$(repo_key_for "$plain")" = "_scratch" ] || exit 1
+  [ "$(repo_key_for "$plain")" = "_local/_scratch" ] || exit 1
   repo=$ROOT/mainrepo
   mkdir -p "$repo"
   git -C "$repo" init -q
@@ -384,12 +384,12 @@ reset_case
     git -C "$repo" commit -q -m t
   wt=$ROOT/wt
   git -C "$repo" worktree add -q "$wt" HEAD
-  [ "$(repo_key_for "$wt")" = "mainrepo" ] || exit 1
+  [ "$(repo_key_for "$wt")" = "_local/mainrepo" ] || exit 1
   git -C "$repo" remote add origin 'git@github.com:example-org/example-repo.git'
-  [ "$(repo_key_for "$wt")" = "example-repo" ] || exit 1
-  [ "$(repo_key_for "$repo")" = "example-repo" ] || exit 1
+  [ "$(repo_key_for "$wt")" = "example-org/example-repo" ] || exit 1
+  [ "$(repo_key_for "$repo")" = "example-org/example-repo" ] || exit 1
   exit 0
-) && ok "project key uses origin, then the main checkout, else _scratch" || bad "project key uses origin, then the main checkout, else _scratch"
+) && ok "project key uses origin, then the main checkout, else _local/_scratch" || bad "project key uses origin, then the main checkout, else _local/_scratch"
 
 reset_case
 (
@@ -447,6 +447,9 @@ reset_case
 reset_case
 (
   unset VAULT_LENS_DROP_AFTER VAULT_LENS_MAX_ROUNDS VAULT_LENS_IMPORT_MAX_ROUNDS VAULT_REVIEW_IGNORE_LOGINS
+  unset VAULT_DIR VAULT_GITHUB_ORG
+  export CLAUDE_PLUGIN_OPTION_GITHUB_ORG=plugin-org
+  export CLAUDE_PLUGIN_OPTION_VAULT_DIR=/plugin/vault
   # shellcheck source-path=SCRIPTDIR
   # shellcheck source=../../plugin/scripts/lib.sh
   . "$SCRIPTS/lib.sh"
@@ -454,23 +457,47 @@ reset_case
   [ "$VAULT_LENS_MAX_ROUNDS" = 25 ] || exit 1
   [ "$VAULT_LENS_IMPORT_MAX_ROUNDS" = 500 ] || exit 1
   [ "$VAULT_REVIEW_IGNORE_LOGINS" = "copilot-pull-request-reviewer" ] || exit 1
-  export VAULT_GITHUB_ORG=
-  export CLAUDE_PLUGIN_OPTION_GITHUB_ORG=example-org
+  [ "$VAULT_DIR" = "$HOME/.claude/vault" ] || exit 1
+  [ -z "$VAULT_GITHUB_ORG" ] || exit 1
+  printf '%s\n' '{"vault_dir":"'"$ROOT/from-file"'","github_org":"from-file"}' >"$VAULT_STATE_DIR/config.json"
+  unset VAULT_DIR VAULT_GITHUB_ORG
   # shellcheck source-path=SCRIPTDIR
   # shellcheck source=../../plugin/scripts/lib.sh
   . "$SCRIPTS/lib.sh"
-  [ -z "$VAULT_GITHUB_ORG" ] || exit 1
+  [ "$VAULT_DIR" = "$ROOT/from-file" ] || exit 1
+  [ "$VAULT_GITHUB_ORG" = "from-file" ] || exit 1
+  export VAULT_DIR="$ROOT/from-env"
   unset VAULT_GITHUB_ORG
-  export CLAUDE_PLUGIN_OPTION_GITHUB_ORG=example-org
   # shellcheck source-path=SCRIPTDIR
   # shellcheck source=../../plugin/scripts/lib.sh
   . "$SCRIPTS/lib.sh"
-  [ "$VAULT_GITHUB_ORG" = "example-org" ] || exit 1
-  unset VAULT_GITHUB_ORG CLAUDE_PLUGIN_OPTION_GITHUB_ORG
+  [ "$VAULT_DIR" = "$ROOT/from-env" ] || exit 1
+  [ "$VAULT_GITHUB_ORG" = "from-file" ] || exit 1
+  unset VAULT_DIR
+  export VAULT_GITHUB_ORG=
   # shellcheck source-path=SCRIPTDIR
   # shellcheck source=../../plugin/scripts/lib.sh
   . "$SCRIPTS/lib.sh"
   [ -z "$VAULT_GITHUB_ORG" ] || exit 1
+  [ "$VAULT_DIR" = "$ROOT/from-file" ] || exit 1
+  unset VAULT_DIR VAULT_GITHUB_ORG
+  printf '%s\n' '{}' >"$VAULT_STATE_DIR/config.json"
+  # shellcheck source-path=SCRIPTDIR
+  # shellcheck source=../../plugin/scripts/lib.sh
+  . "$SCRIPTS/lib.sh"
+  [ "$VAULT_DIR" = "$HOME/.claude/vault" ] || exit 1
+  [ -z "$VAULT_GITHUB_ORG" ] || exit 1
+  rm -f "$VAULT_LOG_FILE"
+  printf '[]\n' >"$VAULT_STATE_DIR/config.json"
+  unset VAULT_DIR VAULT_GITHUB_ORG
+  # shellcheck source-path=SCRIPTDIR
+  # shellcheck source=../../plugin/scripts/lib.sh
+  . "$SCRIPTS/lib.sh"
+  [ "$VAULT_DIR" = "$HOME/.claude/vault" ] || exit 1
+  [ -z "$VAULT_GITHUB_ORG" ] || exit 1
+  n=$(grep -c 'ERROR' "$VAULT_LOG_FILE" || true)
+  [ "$n" -eq 1 ] || exit 1
+  grep -F -q "$VAULT_STATE_DIR/config.json" "$VAULT_LOG_FILE" || exit 1
   exit 0
 ) && ok "defaults are lens caps 4, 25, and 500, copilot ignore, and an empty org" || bad "defaults are lens caps 4, 25, and 500, copilot ignore, and an empty org"
 
@@ -493,19 +520,24 @@ jq -e '.hooks.SessionStart[0].hooks[0].timeout == 30
   and .hooks.PreCompact[0].hooks[0].timeout == 15' \
   "$REPO/plugin/hooks/hooks.json" >/dev/null \
   && ok "hook timeouts match the originals" || bad "hook timeouts match the originals"
-grep -F -q 'env VAULT_DIR="${user_config.vault_dir}" VAULT_GITHUB_ORG="${user_config.github_org}" "${CLAUDE_PLUGIN_ROOT}/scripts/review-sync.sh" --days <days> --foreground' \
+grep -F -q '"${CLAUDE_PLUGIN_ROOT}/scripts/review-sync.sh" --days <days> --foreground' \
   "$REPO/plugin/skills/pr-setup/SKILL.md" \
-  && grep -F -q 'Bash(env VAULT_DIR=* VAULT_GITHUB_ORG=* "${CLAUDE_PLUGIN_ROOT}/scripts/review-sync.sh" --days * --foreground)' \
+  && grep -F -q 'Bash("${CLAUDE_PLUGIN_ROOT}/scripts/review-sync.sh" --days * --foreground)' \
   "$REPO/plugin/skills/pr-setup/SKILL.md" \
-  && ok "pr-setup skill runs review-sync through env" || bad "pr-setup skill runs review-sync through env"
+  && ok "pr-setup skill runs review-sync as its allow rule names it" || bad "pr-setup skill runs review-sync as its allow rule names it"
+if grep -R -F -q -e 'user_config.' -e '/config`' "$REPO/plugin/skills"; then
+  bad "no skill reads plugin options or points at /config"
+else
+  ok "no skill reads plugin options or points at /config"
+fi
 if grep -F -q 'review-sync.sh' "$REPO/plugin/skills/setup/SKILL.md"; then
   bad "setup skill does not mention review-sync"
 else
   ok "setup skill does not mention review-sync"
 fi
-jq -e '.name == "vault" and .version == "0.1.0" and .userConfig.vault_dir.type == "directory" and .userConfig.github_org.default == ""' \
+jq -e '.name == "vault" and .version == "0.1.0" and (has("userConfig") | not)' \
   "$REPO/plugin/.claude-plugin/plugin.json" >/dev/null \
-  && ok "plugin.json name, version, and userConfig" || bad "plugin.json name, version, and userConfig"
+  && ok "plugin.json name and version, and no userConfig" || bad "plugin.json name and version, and no userConfig"
 jq -e '.name == "claude-mem" and .plugins[0].name == "vault" and .plugins[0].source == "./plugin"' \
   "$REPO/.claude-plugin/marketplace.json" >/dev/null \
   && ok "marketplace lists vault at ./plugin" || bad "marketplace lists vault at ./plugin"
@@ -537,9 +569,9 @@ done
 reset_case
 dd if=/dev/zero bs=100000 count=1 2>/dev/null | tr '\0' 'M' >"$VAULT/MEMORY.md"
 printf 'MEMORY_END_MARKER' >>"$VAULT/MEMORY.md"
-mkdir -p "$VAULT/20-Projects/_scratch"
-printf 'README_MARKER\n' >"$VAULT/20-Projects/_scratch/README.md"
-printf 'LENS_MARKER\n' >"$VAULT/20-Projects/_scratch/review-lens.md"
+mkdir -p "$VAULT/20-Projects/_local/_scratch"
+printf 'README_MARKER\n' >"$VAULT/20-Projects/_local/_scratch/README.md"
+printf 'LENS_MARKER\n' >"$VAULT/20-Projects/_local/_scratch/review-lens.md"
 run_hook session-start.sh "sid-inject" "$CASE_TMP" ""
 if jq -e '.hookSpecificOutput.hookEventName == "SessionStart"' "$CASE_TMP/out" >/dev/null; then
   ok "session start emits SessionStart JSON"
@@ -596,19 +628,19 @@ jq -r '.hookSpecificOutput.additionalContext' "$CASE_TMP/out" | grep -F -q 'erro
   && bad "old ERROR is not injected" || ok "old ERROR is not injected"
 
 reset_case
-mkdir -p "$VAULT/20-Projects/_scratch/sessions"
-printf 'SESSION_KEEP\n' >"$VAULT/20-Projects/_scratch/sessions/2026-01-01-aaaaaaaa.md"
-printf 'CONFLICT_MARKER\n' >"$VAULT/20-Projects/_scratch/sessions/note 2.md"
-touch "$VAULT/20-Projects/_scratch/sessions/note 2.md"
+mkdir -p "$VAULT/20-Projects/_local/_scratch/sessions"
+printf 'SESSION_KEEP\n' >"$VAULT/20-Projects/_local/_scratch/sessions/2026-01-01-aaaaaaaa.md"
+printf 'CONFLICT_MARKER\n' >"$VAULT/20-Projects/_local/_scratch/sessions/note 2.md"
+touch "$VAULT/20-Projects/_local/_scratch/sessions/note 2.md"
 {
   printf 'SESSION_HEAD'
   dd if=/dev/zero bs=8000 count=1 2>/dev/null | tr '\0' 'A'
   printf 'SESSION_TAIL'
-} >"$VAULT/20-Projects/_scratch/sessions/2026-01-02-bbbbbbbb.md"
+} >"$VAULT/20-Projects/_local/_scratch/sessions/2026-01-02-bbbbbbbb.md"
 # Make the long log newest, the short one older, the conflict newest of all.
-touch -t 202001010000 "$VAULT/20-Projects/_scratch/sessions/2026-01-01-aaaaaaaa.md"
-touch -t 202401010000 "$VAULT/20-Projects/_scratch/sessions/2026-01-02-bbbbbbbb.md"
-touch "$VAULT/20-Projects/_scratch/sessions/note 2.md"
+touch -t 202001010000 "$VAULT/20-Projects/_local/_scratch/sessions/2026-01-01-aaaaaaaa.md"
+touch -t 202401010000 "$VAULT/20-Projects/_local/_scratch/sessions/2026-01-02-bbbbbbbb.md"
+touch "$VAULT/20-Projects/_local/_scratch/sessions/note 2.md"
 printf 'small memory\n' >"$VAULT/MEMORY.md"
 run_hook session-start.sh "sid-logs" "$CASE_TMP" ""
 ctx=$(jq -r '.hookSpecificOutput.additionalContext' "$CASE_TMP/out")
@@ -725,7 +757,7 @@ else
 fi
 grep -F -q '{{TRANSCRIPT}}' "$RECORD/prompts.txt" \
   && bad "flush removes placeholders" || ok "flush removes placeholders"
-grep -F -q '20-Projects/_scratch/sessions/1999-01-02-abcdef12.md' "$RECORD/prompts.txt" \
+grep -F -q '20-Projects/_local/_scratch/sessions/1999-01-02-abcdef12.md' "$RECORD/prompts.txt" \
   && ok "session log path uses started_date and sid8" || bad "session log path uses started_date and sid8"
 grep -F -q 'acceptEdits' "$RECORD/calls.txt" && grep -F -q -- '--no-session-persistence' "$RECORD/calls.txt" \
   && grep -F -q 'VAULT_LOGGER_ACTIVE=1' "$RECORD/calls.txt" \
@@ -766,7 +798,7 @@ printf '{}\n' >"$CASE_TMP/empty.jsonl"
 jq -n --arg sid sid-empty --arg tx "$CASE_TMP/empty.jsonl" --arg cwd "$CASE_TMP" \
   '{session_id:$sid, transcript_path:$tx, cwd:$cwd, updated_at:1, last_distilled_at:1, started_date:"1999-01-02", transcript_bytes:1}' \
   >"$STATE/pending/sid-empty.json"
-printf '%s\n' 'example-repo' >"$STATE/pending/sid-empty.project"
+printf '%s\n' 'example-org/example-repo' >"$STATE/pending/sid-empty.project"
 bash "$SCRIPTS/flush.sh" sid-empty "$CASE_TMP/empty.jsonl" "$CASE_TMP" final >"$CASE_TMP/flush.out"
 [ "$(claude_calls)" -eq 0 ] && ok "empty condense does not call claude" || bad "empty condense does not call claude"
 grep -F -q 'ERROR condense empty' "$STATE/vault.log" \
@@ -1212,17 +1244,18 @@ review_call() {
 # write_meta <owner> <repo> <key> <number> <scope> 
 # scope may be empty. The repo field keeps the owner and repo casing given here.
 write_meta() {
-  local owner="$1" repo="$2" key="$3" num="$4" scope="$5" owner_lc
+  local owner="$1" repo="$2" key="$3" num="$4" scope="$5" owner_lc repo_lc
   owner_lc=$(printf '%s' "$owner" | tr '[:upper:]' '[:lower:]')
+  repo_lc=$(printf '%s' "$repo" | tr '[:upper:]' '[:lower:]')
   mkdir -p "$STATE/briefs/$owner_lc"
   if [ -n "$scope" ]; then
     jq -n --arg repo "$owner/$repo" --arg key "$key" --argjson num "$num" --arg scope "$scope" \
       '{repo:$repo, key:$key, number:$num, headSha:"abc", scopes:[$scope]}' \
-      >"$STATE/briefs/$owner_lc/$key-$num.meta.json"
+      >"$STATE/briefs/$owner_lc/$repo_lc-$num.meta.json"
   else
     jq -n --arg repo "$owner/$repo" --arg key "$key" --argjson num "$num" \
       '{repo:$repo, key:$key, number:$num, headSha:"abc", scopes:[]}' \
-      >"$STATE/briefs/$owner_lc/$key-$num.meta.json"
+      >"$STATE/briefs/$owner_lc/$repo_lc-$num.meta.json"
   fi
 }
 
@@ -1283,11 +1316,11 @@ same_place() {
 # of the first PR's project only.
 reset_case
 git_repo "$ROOT/elsewhere" 'git@github.com:example-org/somewhere-else.git'
-write_meta example-org example-repo example-repo 6 apps/bare
-write_meta Example-Org Example-Repo example-repo 7 apps/messaging
-write_meta example-org example-repo example-repo 8 libs/other
-write_meta example-org example-repo example-repo 9 apps/nope
-write_meta example-org other-repo other-repo 3 libs/foreign
+write_meta example-org example-repo example-org/example-repo 6 apps/bare
+write_meta Example-Org Example-Repo example-org/example-repo 7 apps/messaging
+write_meta example-org example-repo example-org/example-repo 8 libs/other
+write_meta example-org example-repo example-org/example-repo 9 apps/nope
+write_meta example-org other-repo example-org/other-repo 3 libs/foreign
 tx=$CASE_TMP/review.jsonl
 write_tx "$tx"
 {
@@ -1306,7 +1339,7 @@ write_tx "$tx"
 run_flush sid-review "$tx" "$ROOT/elsewhere"
 rc=$?
 if [ "$rc" -eq 0 ] \
-  && prompt_line 'Project key: example-repo' \
+  && prompt_line 'Project key: example-org/example-repo' \
   && prompt_line 'Scopes: apps/bare,apps/messaging,libs/other' \
   && prompt_line 'Reviewed PRs: example-org/example-repo#6,Example-Org/Example-Repo#7,example-org/example-repo#8,example-org/other-repo#3' \
   && ! grep -F -q '{{SCOPES}}' "$RECORD/prompts.txt" \
@@ -1315,9 +1348,9 @@ if [ "$rc" -eq 0 ] \
   && grep -F -q 'in place' "$RECORD/prompts.txt" \
   && grep -F -q 'scopes/index.md' "$RECORD/prompts.txt" \
   && grep -F -q 'Never write a reviewed PR' "$RECORD/prompts.txt" \
-  && [ -d "$VAULT/20-Projects/example-repo/sessions" ] \
-  && [ ! -d "$VAULT/20-Projects/somewhere-else" ] \
-  && [ ! -d "$VAULT/20-Projects/other-repo" ]; then
+  && [ -d "$VAULT/20-Projects/example-org/example-repo/sessions" ] \
+  && [ ! -d "$VAULT/20-Projects/example-org/somewhere-else" ] \
+  && [ ! -d "$VAULT/20-Projects/example-org/other-repo" ]; then
   ok "review-only session files under the first PR repo"
   ok "review scopes are the union inside that project"
   ok "distiller prompt names scope notes, daily update, and reviews"
@@ -1327,17 +1360,70 @@ else
   bad "distiller prompt names scope notes, daily update, and reviews" "$(facts)"
 fi
 
+# A bare --pr number is the brief's call. Owner and repo come from the meta
+# file for this checkout's remote, not from another repo that reused the number.
+reset_case
+git_repo "$ROOT/mine" 'git@github.com:example-org/example-repo.git'
+git_repo "$ROOT/elsewhere" 'git@github.com:example-org/somewhere-else.git'
+write_meta example-org example-repo example-org/example-repo 42 apps/billing
+write_meta acme shop acme/shop 42 apps/other
+tx=$CASE_TMP/bare.jsonl
+write_tx "$tx"
+review_call r1 '42' false >>"$tx"
+run_flush sid-bare "$tx" "$ROOT/mine"
+if prompt_line 'Project key: example-org/example-repo' \
+  && prompt_line 'Scopes: apps/billing' \
+  && prompt_line 'Reviewed PRs: example-org/example-repo#42'; then
+  ok "a bare PR number uses the brief meta for this checkout"
+else
+  bad "a bare PR number uses the brief meta for this checkout" "$(facts)"
+fi
+tx=$CASE_TMP/bare-other.jsonl
+write_tx "$tx"
+review_call r1 '42' false >>"$tx"
+run_flush sid-bareother "$tx" "$ROOT/elsewhere"
+if prompt_line 'Project key: example-org/somewhere-else' && prompt_line 'Reviewed PRs: '; then
+  ok "a bare PR number does not use another repo's meta"
+else
+  bad "a bare PR number does not use another repo's meta" "$(facts)"
+fi
+tx=$CASE_TMP/bare-zero.jsonl
+write_tx "$tx"
+review_call r1 '01' false >>"$tx"
+run_flush sid-barezero "$tx" "$ROOT/mine"
+if prompt_line 'Reviewed PRs: '; then
+  ok "a leading zero is not a bare PR number"
+else
+  bad "a leading zero is not a bare PR number" "$(facts)"
+fi
+
+# Spaces inside the stored repo are not a match, even in the owner's folder.
+reset_case
+git_repo "$ROOT/elsewhere" 'git@github.com:example-org/somewhere-else.git'
+mkdir -p "$STATE/briefs/acme"
+jq -n '{repo:" acme / shop ", key:"acme/shop", number:5, headSha:"abc", scopes:["apps/x"]}' \
+  >"$STATE/briefs/acme/shop-5.meta.json"
+tx=$CASE_TMP/spaced.jsonl
+write_tx "$tx"
+review_call r1 'acme/shop#5' false >>"$tx"
+run_flush sid-spaced "$tx" "$ROOT/elsewhere"
+if prompt_line 'Project key: example-org/somewhere-else' && prompt_line 'Reviewed PRs: '; then
+  ok "a meta repo with internal spaces does not count"
+else
+  bad "a meta repo with internal spaces does not count" "$(facts)"
+fi
+
 # A meta file at the old flat path does not count.
 reset_case
 git_repo "$ROOT/elsewhere" 'git@github.com:example-org/somewhere-else.git'
 mkdir -p "$STATE/briefs"
-jq -n '{repo:"example-org/example-repo", key:"example-repo", number:7, headSha:"abc", scopes:["apps/messaging"]}' \
+jq -n '{repo:"example-org/example-repo", key:"example-org/example-repo", number:7, headSha:"abc", scopes:["apps/messaging"]}' \
   >"$STATE/briefs/example-repo-7.meta.json"
 tx=$CASE_TMP/flat.jsonl
 write_tx "$tx"
 review_call r1 'example-org/example-repo#7' false >>"$tx"
 run_flush sid-flat "$tx" "$ROOT/elsewhere"
-if prompt_line 'Project key: somewhere-else' && prompt_line 'Reviewed PRs: '; then
+if prompt_line 'Project key: example-org/somewhere-else' && prompt_line 'Reviewed PRs: '; then
   ok "a brief meta outside briefs/<owner>/ does not count"
 else
   bad "a brief meta outside briefs/<owner>/ does not count" "$(facts)"
@@ -1346,16 +1432,16 @@ fi
 # An edit in the cwd repo beats a reviewed PR. A non-monorepo has no scope.
 reset_case
 git_repo "$ROOT/mine" 'git@github.com:example-org/example-repo.git'
-write_meta example-org other-repo other-repo 3 apps/other
+write_meta example-org other-repo example-org/other-repo 3 apps/other
 tx=$CASE_TMP/beat.jsonl
 write_tx "$tx" "$(tool_edit e1 MultiEdit "$ROOT/mine/src/app.ts")"
 review_call r1 'example-org/other-repo#3' false >>"$tx"
 run_flush sid-beat "$tx" "$ROOT/mine"
-if prompt_line 'Project key: example-repo' \
+if prompt_line 'Project key: example-org/example-repo' \
   && prompt_has '^Scopes:[[:space:]]*$' \
   && prompt_line 'Reviewed PRs: example-org/other-repo#3' \
-  && [ -d "$VAULT/20-Projects/example-repo/sessions" ] \
-  && [ ! -d "$VAULT/20-Projects/other-repo" ]; then
+  && [ -d "$VAULT/20-Projects/example-org/example-repo/sessions" ] \
+  && [ ! -d "$VAULT/20-Projects/example-org/other-repo" ]; then
   ok "an edit in the cwd repo beats a reviewed PR"
 else
   bad "an edit in the cwd repo beats a reviewed PR" "$(facts)"
@@ -1364,12 +1450,12 @@ fi
 # A denied edit does not count, so the review decides.
 reset_case
 git_repo "$ROOT/mine" 'git@github.com:example-org/example-repo.git'
-write_meta example-org other-repo other-repo 3 apps/other
+write_meta example-org other-repo example-org/other-repo 3 apps/other
 tx=$CASE_TMP/denied.jsonl
 write_tx "$tx" "$(tool_edit e1 Edit "$ROOT/mine/src/app.ts" true)"
 review_call r1 'example-org/other-repo#3' false >>"$tx"
 run_flush sid-denied "$tx" "$ROOT/mine"
-if prompt_line 'Project key: other-repo' \
+if prompt_line 'Project key: example-org/other-repo' \
   && prompt_line 'Scopes: apps/other' \
   && prompt_line 'Reviewed PRs: example-org/other-repo#3'; then
   ok "a denied edit does not count"
@@ -1380,12 +1466,12 @@ fi
 # NotebookEdit counts notebook_path, not file_path.
 reset_case
 git_repo "$ROOT/mine" 'git@github.com:example-org/example-repo.git'
-write_meta example-org other-repo other-repo 3 apps/other
+write_meta example-org other-repo example-org/other-repo 3 apps/other
 tx=$CASE_TMP/nb.jsonl
 write_tx "$tx" "$(tool_notebook n1 "$ROOT/mine/src/nb.ipynb")"
 review_call r1 'example-org/other-repo#3' false >>"$tx"
 run_flush sid-nb "$tx" "$ROOT/mine"
-if prompt_line 'Project key: example-repo' \
+if prompt_line 'Project key: example-org/example-repo' \
   && prompt_line 'Reviewed PRs: example-org/other-repo#3'; then
   ok "NotebookEdit counts notebook_path"
 else
@@ -1395,14 +1481,14 @@ fi
 # Edits inside the vault or the state dir do not count, so the review decides.
 reset_case
 git_repo "$ROOT/elsewhere" 'git@github.com:example-org/somewhere-else.git'
-write_meta example-org example-repo example-repo 4 apps/messaging
+write_meta example-org example-repo example-org/example-repo 4 apps/messaging
 tx=$CASE_TMP/vaulted.jsonl
 write_tx "$tx" \
   "$(tool_edit e1 Write "$VAULT/MEMORY.md")" \
   "$(tool_edit e2 Edit "$STATE/pending/note.txt")"
 review_call r1 'example-org/example-repo#4' false >>"$tx"
 run_flush sid-vault "$tx" "$ROOT/elsewhere"
-if prompt_line 'Project key: example-repo' \
+if prompt_line 'Project key: example-org/example-repo' \
   && prompt_line 'Scopes: apps/messaging' \
   && prompt_line 'Reviewed PRs: example-org/example-repo#4'; then
   ok "vault and state edits do not count as project edits"
@@ -1413,12 +1499,12 @@ fi
 # A path outside any git repo does not count.
 reset_case
 git_repo "$ROOT/elsewhere" 'git@github.com:example-org/somewhere-else.git'
-write_meta example-org example-repo example-repo 4 apps/messaging
+write_meta example-org example-repo example-org/example-repo 4 apps/messaging
 tx=$CASE_TMP/tmped.jsonl
 write_tx "$tx" "$(tool_edit e1 Edit /tmp/claude-vault-not-a-repo/note.txt)"
 review_call r1 'example-org/example-repo#4' false >>"$tx"
 run_flush sid-tmp "$tx" "$ROOT/elsewhere"
-if prompt_line 'Project key: example-repo' \
+if prompt_line 'Project key: example-org/example-repo' \
   && prompt_line 'Reviewed PRs: example-org/example-repo#4'; then
   ok "an edit outside any git repo does not count"
 else
@@ -1430,12 +1516,12 @@ reset_case
 git_repo "$ROOT/mine" 'git@github.com:example-org/example-repo.git'
 rm -f "$ROOT/mine-link"
 ln -s "$ROOT/mine" "$ROOT/mine-link"
-write_meta example-org other-repo other-repo 3 apps/other
+write_meta example-org other-repo example-org/other-repo 3 apps/other
 tx=$CASE_TMP/link.jsonl
 write_tx "$tx" "$(tool_edit e1 Edit "$ROOT/mine-link/src/a.ts")"
 review_call r1 'example-org/other-repo#3' false >>"$tx"
 run_flush sid-link "$tx" "$ROOT/mine"
-if prompt_line 'Project key: example-repo' \
+if prompt_line 'Project key: example-org/example-repo' \
   && prompt_line 'Reviewed PRs: example-org/other-repo#3'; then
   ok "an edit through a symlink into the repo counts"
 else
@@ -1447,14 +1533,14 @@ fi
 reset_case
 git_repo "$ROOT/mine" 'git@github.com:example-org/example-repo.git'
 git_repo "$ROOT/elsewhere" 'git@github.com:example-org/somewhere-else.git'
-write_meta example-org other-repo other-repo 3 apps/other
+write_meta example-org other-repo example-org/other-repo 3 apps/other
 mine_alt=$(other_case "$ROOT/mine")
 if same_place "$ROOT/mine" "$mine_alt"; then
   tx=$CASE_TMP/caseedit.jsonl
   write_tx "$tx" "$(tool_edit e1 Edit "$mine_alt/src/app.ts")"
   review_call r1 'example-org/other-repo#3' false >>"$tx"
   run_flush sid-case "$tx" "$ROOT/elsewhere"
-  if prompt_line 'Project key: example-repo' \
+  if prompt_line 'Project key: example-org/example-repo' \
     && prompt_line 'Reviewed PRs: example-org/other-repo#3'; then
     ok "an edit whose typed case differs from the checkout still counts"
   else
@@ -1465,7 +1551,7 @@ if same_place "$ROOT/mine" "$mine_alt"; then
   vault_alt=$(other_case "$ROOT/mine/memvault")
   state_alt=$(other_case "$ROOT/mine/memstate")
   if same_place "$ROOT/mine/memvault" "$vault_alt" && same_place "$ROOT/mine/memstate" "$state_alt"; then
-    jq -n --arg repo "example-org/other-repo" --arg key "other-repo" --argjson num 3 --arg scope "apps/other" \
+    jq -n --arg repo "example-org/other-repo" --arg key "example-org/other-repo" --argjson num 3 --arg scope "apps/other" \
       '{repo:$repo, key:$key, number:$num, headSha:"abc", scopes:[$scope]}' \
       >"$ROOT/mine/memstate/briefs/example-org/other-repo-3.meta.json"
     tx=$CASE_TMP/casevault.jsonl
@@ -1481,7 +1567,7 @@ if same_place "$ROOT/mine" "$mine_alt"; then
     run_flush sid-casevault "$tx" "$ROOT/elsewhere"
     export VAULT_DIR="$old_vault"
     export VAULT_STATE_DIR="$old_state"
-    if prompt_line 'Project key: other-repo' \
+    if prompt_line 'Project key: example-org/other-repo' \
       && prompt_line 'Scopes: apps/other' \
       && prompt_line 'Reviewed PRs: example-org/other-repo#3'; then
       ok "a vault or state edit whose typed case differs is still excluded"
@@ -1511,7 +1597,7 @@ write_tx "$tx" \
   "$(tool_edit e2 Edit "$ROOT/scoped/apps/c++/main.cpp")" \
   "$(tool_edit e3 Edit "$ROOT/scoped/apps/my app/main.ts")"
 run_flush sid-scopes "$tx" "$ROOT/scoped"
-if prompt_line 'Project key: example-repo' \
+if prompt_line 'Project key: example-org/example-repo' \
   && prompt_line 'Scopes: apps/c++,apps/my app,packages/@acme/messaging'; then
   ok "scope names keep @, +, and spaces through the flush prompt"
 else
@@ -1519,7 +1605,7 @@ else
 fi
 
 reset_case
-proj="$VAULT/20-Projects/example-repo"
+proj="$VAULT/20-Projects/example-org/example-repo"
 mkdir -p "$proj/sessions" "$proj/scopes/packages/@acme/messaging" "$proj/scopes/apps/my app"
 printf '%s\n' 'PROJECT_README_MARKER' >"$proj/README.md"
 printf '%s\n' 'AT_SCOPE_NOTE' >"$proj/scopes/packages/@acme/messaging/README.md"
@@ -1535,7 +1621,7 @@ touch -t 202001040101 "$proj/sessions/new.md"
 run_hook session-start.sh sid-at "$ROOT/scoped/packages/@acme/messaging" ""
 ctx=$(jq -r '.hookSpecificOutput.additionalContext' "$CASE_TMP/out")
 if printf '%s\n' "$ctx" | grep -F -q 'AT_SCOPE_NOTE' \
-  && printf '%s\n' "$ctx" | grep -F -q 'Current project: example-repo (packages/@acme/messaging)' \
+  && printf '%s\n' "$ctx" | grep -F -q 'Current project: example-org/example-repo (packages/@acme/messaging)' \
   && printf '%s\n' "$ctx" | grep -F -q 'AT_LOG' \
   && ! printf '%s\n' "$ctx" | grep -F -q 'PROJECT_README_MARKER' \
   && ! printf '%s\n' "$ctx" | grep -F -q 'EXTRA_LOG' \
@@ -1549,7 +1635,7 @@ fi
 run_hook session-start.sh sid-space "$ROOT/scoped/apps/my app" ""
 ctx=$(jq -r '.hookSpecificOutput.additionalContext' "$CASE_TMP/out")
 if printf '%s\n' "$ctx" | grep -F -q 'SPACE_SCOPE_NOTE' \
-  && printf '%s\n' "$ctx" | grep -F -q 'Current project: example-repo (apps/my app)' \
+  && printf '%s\n' "$ctx" | grep -F -q 'Current project: example-org/example-repo (apps/my app)' \
   && printf '%s\n' "$ctx" | grep -F -q 'SPACE_LOG' \
   && ! printf '%s\n' "$ctx" | grep -F -q 'PROJECT_README_MARKER' \
   && ! printf '%s\n' "$ctx" | grep -F -q 'UNSCOPED_NEW' \
@@ -1569,7 +1655,7 @@ tx=$CASE_TMP/stray.jsonl
 write_tx "$tx" "$(tool_edit e1 Edit "$ROOT/mine/src/app.ts")"
 jq -nc '{type:"system",message:{role:"system",content:["stray"]}}' >>"$tx"
 run_flush sid-stray "$tx" "$ROOT/elsewhere"
-if prompt_line 'Project key: example-repo' \
+if prompt_line 'Project key: example-org/example-repo' \
   && prompt_has '^Reviewed PRs:[[:space:]]*$'; then
   ok "a non-object transcript entry does not drop the other tool calls"
 else
@@ -1599,13 +1685,13 @@ fi
 reset_case
 git_repo "$ROOT/mine" 'git@github.com:example-org/example-repo.git'
 git_repo "$ROOT/elsewhere" 'git@github.com:example-org/somewhere-else.git'
-write_meta example-org other-repo other-repo 3 apps/other
+write_meta example-org other-repo example-org/other-repo 3 apps/other
 tx=$CASE_TMP/topline.jsonl
 write_tx "$tx" "$(tool_edit e1 Edit "$ROOT/mine/src/app.ts")"
 printf '%s\n' '"bare line"' '123' '[]' >>"$tx"
 review_call r1 'example-org/other-repo#3' false >>"$tx"
 run_flush sid-topline "$tx" "$ROOT/elsewhere"
-if prompt_line 'Project key: example-repo' \
+if prompt_line 'Project key: example-org/example-repo' \
   && prompt_line 'Reviewed PRs: example-org/other-repo#3'; then
   ok "a non-object JSONL line does not drop edits and reviews"
 else
@@ -1616,7 +1702,7 @@ fi
 reset_case
 git_repo "$ROOT/elsewhere" 'git@github.com:example-org/somewhere-else.git'
 mkdir -p "$STATE/briefs/example-org"
-jq -n --arg repo "example-org/example-repo" --arg key "example-repo" --argjson num 4 \
+jq -n --arg repo "example-org/example-repo" --arg key "example-org/example-repo" --argjson num 4 \
   --arg a "apps/o'connor" --arg b "apps//web" --arg c "apps/ok" \
   '{repo:$repo, key:$key, number:$num, headSha:"abc", scopes:[$a,$b,$c]}' \
   >"$STATE/briefs/example-org/example-repo-4.meta.json"
@@ -1624,7 +1710,7 @@ tx=$CASE_TMP/badscopes.jsonl
 write_tx "$tx"
 review_call r1 'example-org/example-repo#4' false >>"$tx"
 run_flush sid-badscopes "$tx" "$ROOT/elsewhere"
-if prompt_line 'Project key: example-repo' \
+if prompt_line 'Project key: example-org/example-repo' \
   && prompt_line 'Scopes: apps/ok' \
   && prompt_line 'Reviewed PRs: example-org/example-repo#4'; then
   ok "a scope with an apostrophe or an empty segment is dropped"
@@ -1634,7 +1720,7 @@ fi
 
 reset_case
 git_repo "$ROOT/elsewhere" 'git@github.com:example-org/somewhere-else.git'
-write_meta acme shop shop 42 apps/shop
+write_meta acme shop acme/shop 42 apps/shop
 tx=$CASE_TMP/amp.jsonl
 write_tx "$tx"
 jq -nc --arg cmd 'node "/opt/plugin/dist/harvest.mjs" --vault "/tmp/a&b;c|d" --pr "acme/shop#42" context' '{
@@ -1651,7 +1737,7 @@ jq -nc '{
   }]}
 }' >>"$tx"
 run_flush sid-amp "$tx" "$ROOT/elsewhere"
-if prompt_line 'Project key: shop' \
+if prompt_line 'Project key: acme/shop' \
   && prompt_line 'Scopes: apps/shop' \
   && prompt_line 'Reviewed PRs: acme/shop#42'; then
   ok "a --pr after a quoted ampersand still counts"
@@ -1669,7 +1755,7 @@ write_tx "$tx" \
   "$(tool_edit e2 Edit "$ROOT/big/b.ts")" \
   "$(tool_edit e3 Edit "$ROOT/small/c.ts")"
 run_flush sid-most "$tx" "$ROOT/small"
-if prompt_line 'Project key: big-repo'; then
+if prompt_line 'Project key: example-org/big-repo'; then
   ok "the project is the repo with the most edited paths"
 else
   bad "the project is the repo with the most edited paths" "$(facts)"
@@ -1684,7 +1770,7 @@ write_tx "$tx" \
   "$(tool_edit e1 Edit "$ROOT/big/a.ts")" \
   "$(tool_edit e2 Edit "$ROOT/small/c.ts")"
 run_flush sid-tiecwd "$tx" "$ROOT/small"
-if prompt_line 'Project key: small-repo'; then
+if prompt_line 'Project key: example-org/small-repo'; then
   ok "an edit tie goes to the cwd repo"
 else
   bad "an edit tie goes to the cwd repo" "$(facts)"
@@ -1700,7 +1786,7 @@ write_tx "$tx" \
   "$(tool_edit e1 Edit "$ROOT/big/a.ts")" \
   "$(tool_edit e2 Edit "$ROOT/small/c.ts")"
 run_flush sid-tiefirst "$tx" "$ROOT/third"
-if prompt_line 'Project key: big-repo'; then
+if prompt_line 'Project key: example-org/big-repo'; then
   ok "an edit tie without the cwd goes to the first edited repo"
 else
   bad "an edit tie without the cwd goes to the first edited repo" "$(facts)"
@@ -1712,14 +1798,14 @@ git_repo "$ROOT/mine" 'git@github.com:example-org/example-repo.git'
 tx=$CASE_TMP/move.jsonl
 write_tx "$tx"
 write_bc move0001 "$tx" "$ROOT/mine" 1999-01-02
-mkdir -p "$VAULT/20-Projects/somewhere-else/sessions"
-printf '%s\n' 'MOVED_LOG' >"$VAULT/20-Projects/somewhere-else/sessions/1999-01-02-move0001.md"
-printf '%s\n' 'somewhere-else' >"$STATE/pending/move0001.project"
+mkdir -p "$VAULT/20-Projects/example-org/somewhere-else/sessions"
+printf '%s\n' 'MOVED_LOG' >"$VAULT/20-Projects/example-org/somewhere-else/sessions/1999-01-02-move0001.md"
+printf '%s\n' 'example-org/somewhere-else' >"$STATE/pending/move0001.project"
 run_flush_mode move0001 "$tx" "$ROOT/mine" periodic
-if [ "$(tr -d '[:space:]' <"$STATE/pending/move0001.project")" = "example-repo" ] \
-  && [ -f "$VAULT/20-Projects/example-repo/sessions/1999-01-02-move0001.md" ] \
-  && grep -F -q 'MOVED_LOG' "$VAULT/20-Projects/example-repo/sessions/1999-01-02-move0001.md" \
-  && [ ! -f "$VAULT/20-Projects/somewhere-else/sessions/1999-01-02-move0001.md" ] \
+if [ "$(tr -d '[:space:]' <"$STATE/pending/move0001.project")" = "example-org/example-repo" ] \
+  && [ -f "$VAULT/20-Projects/example-org/example-repo/sessions/1999-01-02-move0001.md" ] \
+  && grep -F -q 'MOVED_LOG' "$VAULT/20-Projects/example-org/example-repo/sessions/1999-01-02-move0001.md" \
+  && [ ! -f "$VAULT/20-Projects/example-org/somewhere-else/sessions/1999-01-02-move0001.md" ] \
   && [ -f "$STATE/pending/move0001.json" ]; then
   ok "a changed project moves the session log before distill"
 else
@@ -1728,10 +1814,39 @@ fi
 run_flush_mode move0001 "$tx" "$ROOT/mine" final
 if [ ! -f "$STATE/pending/move0001.project" ] \
   && [ ! -f "$STATE/pending/move0001.json" ] \
-  && grep -F -q 'MOVED_LOG' "$VAULT/20-Projects/example-repo/sessions/1999-01-02-move0001.md"; then
+  && grep -F -q 'MOVED_LOG' "$VAULT/20-Projects/example-org/example-repo/sessions/1999-01-02-move0001.md"; then
   ok "the final flush removes the project file with the breadcrumb"
 else
   bad "the final flush removes the project file with the breadcrumb"
+fi
+
+# A one-segment pending key is the old layout. It is not a folder to move from.
+reset_case
+git_repo "$ROOT/mine" 'git@github.com:example-org/example-repo.git'
+tx=$CASE_TMP/oldlayout.jsonl
+write_tx "$tx"
+write_bc oldlay01 "$tx" "$ROOT/mine" 1999-01-02
+mkdir -p "$VAULT/20-Projects/example-repo/sessions" "$VAULT/20-Projects/sessions"
+printf '%s\n' 'OLD_LAYOUT' >"$VAULT/20-Projects/example-repo/sessions/1999-01-02-oldlay01.md"
+printf '%s\n' 'TRAVERSAL' >"$VAULT/20-Projects/sessions/1999-01-02-oldlay01.md"
+printf '%s\n' 'example-repo' >"$STATE/pending/oldlay01.project"
+run_flush_mode oldlay01 "$tx" "$ROOT/mine" periodic
+if grep -F -x -q 'OLD_LAYOUT' "$VAULT/20-Projects/example-repo/sessions/1999-01-02-oldlay01.md" \
+  && grep -F -x -q 'TRAVERSAL' "$VAULT/20-Projects/sessions/1999-01-02-oldlay01.md" \
+  && [ "$(tr -d '[:space:]' <"$STATE/pending/oldlay01.project")" = "example-org/example-repo" ]; then
+  ok "a one-segment project key is not a path"
+else
+  bad "a one-segment project key is not a path"
+fi
+# example-org/.. is one slash, so the segment check is what rejects it.
+# Unguarded, 20-Projects/example-org/../sessions/<file> is the TRAVERSAL decoy.
+printf '%s\n' 'example-org/..' >"$STATE/pending/oldlay01.project"
+run_flush_mode oldlay01 "$tx" "$ROOT/mine" periodic
+if grep -F -x -q 'TRAVERSAL' "$VAULT/20-Projects/sessions/1999-01-02-oldlay01.md" \
+  && [ "$(tr -d '[:space:]' <"$STATE/pending/oldlay01.project")" = "example-org/example-repo" ]; then
+  ok "a project key with dotdot is not a path"
+else
+  bad "a project key with dotdot is not a path"
 fi
 
 # A log already at the destination stays put.
@@ -1740,21 +1855,21 @@ git_repo "$ROOT/mine" 'git@github.com:example-org/example-repo.git'
 tx=$CASE_TMP/keep.jsonl
 write_tx "$tx"
 write_bc keep0001 "$tx" "$ROOT/mine" 1999-01-02
-mkdir -p "$VAULT/20-Projects/somewhere-else/sessions" "$VAULT/20-Projects/example-repo/sessions"
-printf '%s\n' 'STAY_OLD' >"$VAULT/20-Projects/somewhere-else/sessions/1999-01-02-keep0001.md"
-printf '%s\n' 'KEEP_NEW' >"$VAULT/20-Projects/example-repo/sessions/1999-01-02-keep0001.md"
-printf '%s\n' 'somewhere-else' >"$STATE/pending/keep0001.project"
+mkdir -p "$VAULT/20-Projects/example-org/somewhere-else/sessions" "$VAULT/20-Projects/example-org/example-repo/sessions"
+printf '%s\n' 'STAY_OLD' >"$VAULT/20-Projects/example-org/somewhere-else/sessions/1999-01-02-keep0001.md"
+printf '%s\n' 'KEEP_NEW' >"$VAULT/20-Projects/example-org/example-repo/sessions/1999-01-02-keep0001.md"
+printf '%s\n' 'example-org/somewhere-else' >"$STATE/pending/keep0001.project"
 run_flush_mode keep0001 "$tx" "$ROOT/mine" periodic
-if grep -F -x -q 'KEEP_NEW' "$VAULT/20-Projects/example-repo/sessions/1999-01-02-keep0001.md" \
-  && grep -F -x -q 'STAY_OLD' "$VAULT/20-Projects/somewhere-else/sessions/1999-01-02-keep0001.md" \
-  && [ "$(tr -d '[:space:]' <"$STATE/pending/keep0001.project")" = "example-repo" ]; then
+if grep -F -x -q 'KEEP_NEW' "$VAULT/20-Projects/example-org/example-repo/sessions/1999-01-02-keep0001.md" \
+  && grep -F -x -q 'STAY_OLD' "$VAULT/20-Projects/example-org/somewhere-else/sessions/1999-01-02-keep0001.md" \
+  && [ "$(tr -d '[:space:]' <"$STATE/pending/keep0001.project")" = "example-org/example-repo" ]; then
   ok "a session log is not moved when the destination exists"
 else
   bad "a session log is not moved when the destination exists"
 fi
 
 reset_case
-printf '%s\n' 'example-repo' >"$STATE/pending/sid-missing.project"
+printf '%s\n' 'example-org/example-repo' >"$STATE/pending/sid-missing.project"
 printf '{}\n' >"$STATE/pending/sid-missing.json"
 bash "$SCRIPTS/flush.sh" sid-missing "$ROOT/no-such.jsonl" "$ROOT" final >"$CASE_TMP/flush.out" 2>"$CASE_TMP/flush.err"
 if [ ! -f "$STATE/pending/sid-missing.project" ] && [ ! -f "$STATE/pending/sid-missing.json" ]; then
@@ -1824,7 +1939,7 @@ else
   if [ -n "$SCOPE_REL2" ]; then
     mkdir -p "$MONO/$(dirname "$SCOPE_REL2")"
   fi
-  write_meta example-org other-repo other-repo 9 libs/other
+  write_meta example-org other-repo example-org/other-repo 9 libs/other
   tx=$CASE_TMP/mono.jsonl
   write_tx "$tx" \
     "$(tool_edit e1 Edit "$MONO/$SCOPE_REL")" \
@@ -1833,11 +1948,11 @@ else
     "$(tool_edit e4 Write "$ROOT/outside.txt")"
   review_call r1 'example-org/other-repo#9' false >>"$tx"
   run_flush sid-mono "$tx" "$MONO"
-  if prompt_line 'Project key: example-repo' \
+  if prompt_line 'Project key: example-org/example-repo' \
     && grep -F -x -q "Scopes: ${EXPECT_SCOPES}" "$RECORD/prompts.txt" \
     && prompt_line 'Reviewed PRs: example-org/other-repo#9' \
-    && [ -d "$VAULT/20-Projects/example-repo/sessions" ] \
-    && [ ! -d "$VAULT/20-Projects/other-repo" ]; then
+    && [ -d "$VAULT/20-Projects/example-org/example-repo/sessions" ] \
+    && [ ! -d "$VAULT/20-Projects/example-org/other-repo" ]; then
     ok "edit session in a monorepo uses the cwd repo and its scopes"
   else
     bad "edit session in a monorepo uses the cwd repo and its scopes" "$(facts)"
@@ -1847,7 +1962,7 @@ else
   tx=$CASE_TMP/gone.jsonl
   write_tx "$tx" "$(tool_edit e1 Edit "$MONO/$SCOPE_NAME/missing/no-such.ts")"
   run_flush sid-gone "$tx" "$MONO"
-  if prompt_line 'Project key: example-repo' \
+  if prompt_line 'Project key: example-org/example-repo' \
     && grep -F -x -q "Scopes: ${SCOPE_NAME}" "$RECORD/prompts.txt" \
     && prompt_has '^Reviewed PRs:[[:space:]]*$'; then
     ok "a deleted file still has a scope"
@@ -1859,7 +1974,7 @@ else
   tx=$CASE_TMP/plain.jsonl
   write_tx "$tx"
   run_flush sid-plain "$tx" "$MONO/$SCOPE_NAME"
-  if prompt_line 'Project key: example-repo' \
+  if prompt_line 'Project key: example-org/example-repo' \
     && grep -F -x -q "Scopes: ${SCOPE_NAME}" "$RECORD/prompts.txt" \
     && prompt_has '^Reviewed PRs:[[:space:]]*$'; then
     ok "session with no edits or reviews uses the cwd scope"
@@ -1868,7 +1983,7 @@ else
   fi
 
   reset_case
-  proj="$VAULT/20-Projects/example-repo"
+  proj="$VAULT/20-Projects/example-org/example-repo"
   mkdir -p "$proj/sessions" "$proj/scopes/$SCOPE_NAME" "$proj/$SCOPE_NAME"
   printf 'PROJECT_README_MARKER\n' >"$proj/README.md"
   printf 'SCOPE_README_MARKER\n' >"$proj/scopes/$SCOPE_NAME/README.md"
@@ -1888,7 +2003,7 @@ else
   run_hook session-start.sh sid-scope "$MONO/$SCOPE_NAME" ""
   ctx=$(jq -r '.hookSpecificOutput.additionalContext' "$CASE_TMP/out")
   if printf '%s\n' "$ctx" | grep -F -q 'SCOPE_README_MARKER' \
-    && printf '%s\n' "$ctx" | grep -F -q "Current project: example-repo ($SCOPE_NAME)" \
+    && printf '%s\n' "$ctx" | grep -F -q "Current project: example-org/example-repo ($SCOPE_NAME)" \
     && printf '%s\n' "$ctx" | grep -F -q 'SCOPE_A_MARKER' \
     && printf '%s\n' "$ctx" | grep -F -q 'SCOPE_B_MARKER' \
     && ! printf '%s\n' "$ctx" | grep -F -q 'PROJECT_README_MARKER' \

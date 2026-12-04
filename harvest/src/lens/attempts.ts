@@ -9,8 +9,8 @@ import { AttemptEntry, AttemptsFile, type Attempts } from "./model/attempts.ts"
 import type { BatchInput } from "./model/batch-input.ts"
 import { attemptsPath } from "./paths.ts"
 
-/** `repo#n`, the attempts.json key for one PR. */
-export const attemptKey = (repo: string, pr: number): string => `${repo}#${pr}`
+/** `<owner>/<repo>#n`, the attempts.json key for one pull request. */
+export const attemptKey = (project: string, pr: number): string => `${project}#${pr}`
 
 /**
  * Reads attempts.json. A missing file is an empty map.

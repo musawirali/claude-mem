@@ -63,7 +63,7 @@ Every PR in the input must appear in your output, with an empty `items` list if 
 
 ```json
 {
-  "repo": "<same as input>",
+  "repo": "<same owner/repo as input>",
   "prs": [ { "pr": 1234, "date": "<the PR's lastActivity>", "items": [
       { "type": "rule", "ruleId": "r-3", "outcome": "held", "source": "organic" },
       { "type": "rule", "newKey": "n1", "statement": "...", "outcome": "unknown", "source": "organic" },

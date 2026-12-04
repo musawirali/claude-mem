@@ -32,7 +32,7 @@ describe("pull request names", () => {
     expect(pr).toEqual({ owner: "example-org", repo: "example-repo", number: 12 })
     if (pr === null) return
     expect(reviewArgs(pr).at(-1)).toBe("repos/example-org/example-repo/pulls/12/reviews")
-    expect(briefRelativePath(pr.repo, pr.number)).toBe("20-Projects/example-repo/reviews/example-repo-pr-12-brief.md")
+    expect(briefRelativePath(pr.owner, pr.repo, pr.number)).toBe("20-Projects/example-org/example-repo/reviews/example-org--example-repo-pr-12-brief.md")
     expect(parsePrRef("example.org/my.repo#1")).toEqual({ owner: "example.org", repo: "my.repo", number: 1 })
     const host = { GH_HOST: "github.example.com" }
     expect(parsePrRef("https://github.example.com/example-org/example-repo/pull/4", host)?.number).toBe(4)

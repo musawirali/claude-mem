@@ -1,21 +1,90 @@
-# remote url<TAB>expected key. An empty key means the URL does not name a repo.
-# https, ssh, scp-style, .git, trailing slash, uppercase, and invalid names.
-https://github.com/example-org/example-repo.git	example-repo
-https://github.com/example-org/example-repo	example-repo
-https://github.com/example-org/example-repo/	example-repo
-https://github.com/example-org/example-repo.git/	example-repo
-https://github.com/example-org/Example-Repo.git	example-repo
-https://github.com/example-org/EXAMPLE-REPO.GIT	example-repo
-https://code.example.com/example-org/Widget	widget
-git@github.com:example-org/example-repo.git	example-repo
-git@github.com:example-org/Example-Repo	example-repo
-git@github.com:example-org/Repo.GIT	repo
-git@github.com:example-repo.git	example-repo
-ssh://git@github.com/example-org/example-repo.git	example-repo
-ssh://git@github.com:22/example-org/example-repo.git	example-repo
-ssh://git@git.example.com/example-org/MyLib.GIT/	mylib
-https://github.com/example-org/My Repo.git	
-https://github.com/example-org/..	
-https://github.com/example-org/.	
-https://github.com/example-org/foo@bar.git	
+# remote url<TAB>expected key. An empty key means the URL does not name a project.
+# Covers every §9a URL rule: schemes (https, http, ssh, git), scp-like, ports,
+# user[:pass]@, uppercase, .GIT, trailing / and .git/, Bitbucket, GitLab subgroups,
+# Azure DevOps https (_git) and ssh (v3/), host with no path, single segment,
+# filesystem paths, file://, unknown schemes, leading _ owners, dot-segments,
+# backslashes, and invalid characters.
+https://github.com/acme/shop.git	acme/shop
+https://github.com/acme/shop	acme/shop
+https://github.com/acme/shop/	acme/shop
+https://github.com/acme/shop///	acme/shop
+https://github.com/acme/shop.git/	acme/shop
+https://github.com/Acme/Shop.git	acme/shop
+https://github.com/ACME/SHOP.GIT	acme/shop
+https://github.com/acme/shop.git.git	acme/shop.git
+HTTPS://GITHUB.COM/Acme/Shop.GIT/	acme/shop
+  https://github.com/acme/shop.git  	acme/shop
+https://code.example.com/Acme/Widget	acme/widget
+https://github.com:443/acme/shop.git	acme/shop
+https://user:token@github.com/acme/shop.git	acme/shop
+https://user:ghp_123@github.com:443/acme/shop.git	acme/shop
+https://oauth2@github.com/acme/shop.git	acme/shop
+https://github.com/acme/my.repo_1-a.git	acme/my.repo_1-a
+https://github.com/my.org-1/my-repo.git	my.org-1/my-repo
+https://gitlab.com/my_group/shop.git	my_group/shop
+https://github.com//acme//shop.git	acme/shop
+http://git.example.com/acme/shop.git	acme/shop
+ssh://git@github.com/acme/shop.git	acme/shop
+ssh://git@github.com:22/acme/shop.git	acme/shop
+ssh://git@git.example.com:2222/Acme/MyLib.GIT/	acme/mylib
+ssh://user:pass@git.example.com:2222/acme/shop.git	acme/shop
+ssh://[::1]:22/acme/shop.git	acme/shop
+git://github.com/acme/shop.git	acme/shop
+git://git.example.com:9418/Acme/Shop	acme/shop
+git@github.com:acme/shop.git	acme/shop
+git@github.com:Acme/Shop	acme/shop
+git@github.com:acme/Repo.GIT	acme/repo
+git@github.com:/acme/shop.git	acme/shop
+github-work:acme/shop.git	acme/shop
+https://bitbucket.org/acme-ws/shop.git	acme-ws/shop
+https://git.example.com/scm/proj/shop.git	proj/shop
+https://gitlab.com/acme/payments/billing.git	payments/billing
+git@gitlab.com:acme/payments/core/billing.git	core/billing
+https://dev.azure.com/contoso/payments/_git/checkout	payments/checkout
+https://contoso@dev.azure.com/contoso/Payments/_git/Checkout.git/	payments/checkout
+git@ssh.dev.azure.com:v3/contoso/payments/checkout	payments/checkout
+contoso@vs-ssh.visualstudio.com:v3/contoso/payments/checkout	payments/checkout
+https://dev.azure.com/_git/checkout	
+https://github.com	
+https://github.com/	
+https://corp.git	
+https://github.com/shop.git	
+git@github.com:example-repo.git	
+https://github.com/acme/.git	
+file:///Users/ada/acme/shop.git	
+file://localhost/acme/shop.git	
+ftp://git.example.com/acme/shop.git	
+s3://bucket/acme/shop.git	
+/Users/ada/code/acme/shop	
+../acme/shop	
+acme/shop	
+C:/code/acme/shop.git	
+C:\code\acme\shop.git	
+my dir:acme/shop.git	
+:acme/shop.git	
+https:///acme/shop.git	
+https://git host/acme/shop.git	
+ssh://git@github.com:abc/acme/shop.git	
+ssh://git@github.com:/acme/shop.git	
+https://git.example.com/_local/shop.git	
+https://git.example.com/_internal/shop.git	
+git@git.example.com:_local/shop.git	
+https://github.com/acme/..	
+https://github.com/acme/.	
+https://github.com/acme/..git	
+https://github.com/a/b/c/..	
+https://github.com/acme/./shop	
+https://github.com/../shop	
+https://github.com/acme\shop	
+ssh://host:22/~user/repo	
+https://github.com/acme/My Repo.git	
+https://github.com/acme/foo@bar.git	
+https://github.com/acme/shop?ref=main	
+https://github.com/acme/shop#readme	
 	
+   	
+https://github.com/acme /shop	
+https://github.com/acme/ shop	
+https://github.com/acme/shop /	
+ssh://[a][b]:22/acme/shop.git	
+https://[a[b]/acme/shop	

@@ -1,5 +1,6 @@
 import { Effect, FileSystem, PlatformError } from "effect"
 import { readScopeMap } from "../../code/scope-map.ts"
+import { parseProjectKey } from "../../identity/project-key.ts"
 import type { RepoLayout } from "../../identity/index.ts"
 import { scopesForFiles } from "./scope-files.ts"
 import { logEvent } from "../log.ts"
@@ -36,7 +37,7 @@ export const loadDecisionScopes = (
 ) =>
   Effect.gen(function* () {
     const slices = yield* Effect.all(batch.prs.map((pr) => readSlice(stateDir, batch.repo, pr.pr)))
-    const layout = yield* layoutFor(stateDir, firstOwner(slices), batch.repo, readMap)
+    const layout = yield* layoutFor(stateDir, firstOwner(slices), parseProjectKey(batch.repo)?.repo, readMap)
     const scopes = new Map<number, readonly string[]>()
     for (let index = 0; index < batch.prs.length; index += 1) {
       const pr = batch.prs[index]
@@ -59,8 +60,13 @@ const firstOwner = (slices: readonly HarvestSlice[]): string | undefined => {
 const noLayout = (): RepoLayout | null => null
 
 /** The scope map, or null when there is no owner or the map cannot be read. */
-const layoutFor = (stateDir: string, owner: string | undefined, repo: string, readMap: ScopeMapReader) => {
-  if (owner === undefined) return Effect.succeed(noLayout())
+const layoutFor = (
+  stateDir: string,
+  owner: string | undefined,
+  repo: string | undefined,
+  readMap: ScopeMapReader,
+) => {
+  if (owner === undefined || repo === undefined || repo.length === 0) return Effect.succeed(noLayout())
   return readMap(stateDir, owner, repo).pipe(
     Effect.matchEffect({
       onFailure: () => logEvent(`scope map unavailable for ${owner}/${repo}`).pipe(Effect.as(null)),

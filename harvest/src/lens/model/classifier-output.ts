@@ -9,7 +9,7 @@ import {
   PositiveInt,
   RuleId,
   RuleSource,
-  SafeRepo,
+  SafeProject,
   TuningId,
   TuningKind,
   TuningSource,
@@ -89,7 +89,7 @@ const Merge = Schema.Struct({
 
 /** `<repo>-<k>.out.json`, decoded exactly. `rewords` and `merges` are required arrays. */
 export const ClassifierOutput = Schema.Struct({
-  repo: SafeRepo,
+  repo: SafeProject,
   prs: Schema.Array(ClassifierPr),
   rewords: Schema.Array(Reword).check(Schema.isMaxLength(MAX_REWORDS)),
   merges: Schema.Array(Merge).check(Schema.isMaxLength(MAX_MERGES)),

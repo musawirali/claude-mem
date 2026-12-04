@@ -39,7 +39,7 @@ export const HarvestedFile = Schema.Struct({
 })
 
 /**
- * `<state>/harvest/<repo>-<n>.json`.
+ * `<state>/harvest/<owner>/<repo>-<n>.json`.
  * Lens reads owner, repo, number, title, myLastActivity, reviews, threads, and issueComments.
  * The other fields are for context, queue, and the note. Excess keys are ignored on decode.
  */

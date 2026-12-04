@@ -12,7 +12,7 @@ import { emptyMyRules, extractMyRules, joinMyRules } from "./my-rules.ts"
 import { yamlPlain } from "./yaml-plain.ts"
 import { newestDate, newestPrs } from "../model/evidence-stats.ts"
 import type { Decision, LensDocument, Rule, Tuning, TuningEvidence } from "../model/lens-document.ts"
-import { repoKey } from "../../identity/repo-key.ts"
+import { flatKeyFromProject } from "../../identity/project-key.ts"
 import { compareIds } from "../model/ids.ts"
 import { ruleStatus } from "./status.ts"
 
@@ -214,4 +214,4 @@ const wikilinks = (repo: string, prs: readonly number[]): string =>
   prs.map((pr) => noteLink(repo, pr)).join(" ")
 
 /** A wikilink to the PR note. The title may keep GitHub's spelling; the link uses the key. */
-const noteLink = (repo: string, pr: number): string => `[[${repoKey(repo)}-pr-${pr}]]`
+const noteLink = (project: string, pr: number): string => `[[${flatKeyFromProject(project)}-pr-${pr}]]`

@@ -70,7 +70,7 @@ function rescanRef(
 ): Effect.Effect<PrRef | null, HarvestError> {
   return Effect.gen(function* () {
     const ref = { owner: doc.owner, repo: doc.repo, number: doc.number }
-    const modified = yield* briefMtime(fs, path, vaultDir, doc.repo, doc.number)
+    const modified = yield* briefMtime(fs, path, vaultDir, doc.owner, doc.repo, doc.number)
     if (modified === null || modified <= previous) return null
     yield* logger.log(`rescan ${prRefKey(ref)} brief`)
     return ref
@@ -84,10 +84,11 @@ function briefMtime(
   fs: FileSystem.FileSystem,
   path: Path.Path,
   vaultDir: string,
+  owner: string,
   repo: string,
   number: number,
 ): Effect.Effect<number | null> {
-  const target = path.join(vaultDir, ...briefRelativePath(repo, number).split("/"))
+  const target = path.join(vaultDir, ...briefRelativePath(owner, repo, number).split("/"))
   return Effect.gen(function* () {
     const exists = yield* fs.exists(target).pipe(Effect.catch(() => Effect.succeed(false)))
     if (!exists) return null

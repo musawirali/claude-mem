@@ -81,11 +81,10 @@ settle_session_log() {
   mkdir -p "$new_dir" 2>/dev/null || log_error flush "cannot create sessions dir"
   old=""
   if [ -f "$proj_file" ]; then
-    old=$(tr -d '[:space:]' <"$proj_file" || true)
+    IFS= read -r old <"$proj_file" || old=""
   fi
-  case "$old" in
-    ""|*[!A-Za-z0-9._-]*) old="" ;;
-  esac
+  # One segment, or a ".." segment, is not a project folder to move from.
+  old=$(valid_key "$old")
   if [ -n "$old" ] && [ "$old" != "$project" ]; then
     old_log="$VAULT_DIR/20-Projects/$old/sessions/$log_name"
     new_log="$new_dir/$log_name"
@@ -175,12 +174,11 @@ if [ -z "$started" ]; then
 fi
 place_session "$TRANSCRIPT" "$CWD"
 project=$SESSION_PROJECT
-case "$project" in
-  ""|*[!A-Za-z0-9._-]*)
-    log_error flush "unsafe project key"
-    project=_scratch
-    ;;
-esac
+project=$(valid_key "$project")
+if [ -z "$project" ]; then
+  log_error flush "unsafe project key"
+  project=_local/_scratch
+fi
 sid8=$(sid8_of "$SID")
 log_name="${started}-${sid8}.md"
 log_rel="20-Projects/$project/sessions/$log_name"

@@ -1,5 +1,5 @@
 import { Schema } from "effect"
-import { NEW_KEY_MAX_CHARS, SAFE_REPO_PATTERN, STATEMENT_MAX_CHARS } from "../constants.ts"
+import { NEW_KEY_MAX_CHARS, SAFE_PROJECT_PATTERN, SAFE_REPO_PATTERN, STATEMENT_MAX_CHARS } from "../constants.ts"
 import { utcMidnight } from "../dates.ts"
 
 /** A string that contains no CR or LF. Statements and keys are one line. */
@@ -17,8 +17,11 @@ export const IsoDate = Schema.String
     utcMidnight(input) === undefined ? "not a calendar date" : undefined
   )))
 
-/** A repo name that is one safe path segment. */
+/** A repo name that is one safe path segment. Harvested JSON keeps GitHub's casing. */
 export const SafeRepo = Schema.String.check(Schema.isPattern(SAFE_REPO_PATTERN))
+
+/** A lowercase `<owner>/<repo>` project key stored in lens, batch, and classifier files. */
+export const SafeProject = Schema.String.check(Schema.isPattern(SAFE_PROJECT_PATTERN))
 
 /** A classifier statement: trimmed, non-empty, one line, at most {@link STATEMENT_MAX_CHARS}. */
 export const ClassifierStatement = Schema.String

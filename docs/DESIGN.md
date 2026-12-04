@@ -18,31 +18,33 @@ Each engineer's vault and reviewer belong to that engineer. Nothing is shared be
 ```mermaid
 flowchart TD
   subgraph SM[Session memory]
-    S1[Session starts] --> S2[Load MEMORY.md, project README, last two session logs]
-    S3[Session ends, every 30 min, or before compaction] --> S4[Background Haiku distiller]
-    S4 --> S5[(Vault: session log, daily note, MEMORY.md, decisions, atoms)]
-    S5 --> S2
+    S1[Session starts] --> S2["Hook loads MEMORY.md, the note for this repo or app, and its two newest session logs"]
+    S3["Session ends, every 30 min if it grew, or before compaction"] --> S4[Background Haiku distiller]
+    S4 --> S5[("Vault, filed by repo and app: session logs, project and app notes, daily note, MEMORY.md, decisions")]
+    S5 -.-> S2
   end
   subgraph RL[Review loop]
-    R1[Engineer posts a review on GitHub] --> R2[Harvester reads it at next session start or brief]
-    R2 --> R3[One note per PR: my verdict, my comments, author replies, resolved or not]
-    R3 --> R4[Sonnet classifies my comments into JSON]
-    R4 --> R4b[Code counts, decays, caps, renders]
-    R4b --> R5[(review-lens per repo)]
-    R5 --> R6["/vault:pr-brief 1234"]
-    R6 --> R7[Brief: what is wrong, with draft comments; what is right]
-    R7 -->|brief saved next to the PR note| R3
-    R7 --> R8["/vault:pr-post, after I say yes"]
-    R8 -->|recorded at once| R3
+    R0["/vault:pr-setup imports my past reviews once"] --> R2
+    R1[I post a review on GitHub] --> R2["Harvester reads it: background sync at session start, at most every 6 hours"]
+    R2 --> R3["One note per PR: my verdict, my comments, author replies, resolved or not"]
+    R3 --> R4["Headless Sonnet labels my comments: JSON only, no tools"]
+    R4 --> R4b["Code counts, decays, caps, renders"]
+    R4b --> R5[(Review lens per repo)]
+    R5 --> R6["/vault:pr-brief 1234, in my own session, on its model"]
+    C1[("Plugin's own copy of the repo at the PR head")] -->|traces callers, types, tests| R6
+    R6 --> R7["Brief: what is wrong, with draft comments; what is right. Saved next to the PR note with my corrections, so the next sync learns from them"]
+    R7 --> R8["/vault:pr-post, after I say yes. Runs the harvester for that PR at once"]
+    R3 -.->|my past threads on the same files| R6
   end
+  S5 -.->|project and app notes, decisions| R6
 ```
 
 ## What an engineer uses
 
 | Command | What it does |
 |---|---|
-| `/vault:setup` | Memory only. Checks `jq` and `claude` and creates the vault. |
-| `/vault:pr-setup [days]` | Turns on the reviewer. Checks `gh` and `node`, and reads past reviews once (90 days by default, 0 for none) so the reviewer starts with some history. Until it runs, no review sync starts. |
+| `/vault:setup [folder]` | Memory only. Checks `jq` and `claude`, creates or connects the vault, and offers to clear out hooks and skills from a vault set up by hand. |
+| `/vault:pr-setup [days] [org]` | Turns on the reviewer. Checks `gh` and `node`, and reads past reviews once (90 days by default, 0 for none) so the reviewer starts with some history. Until it runs, no review sync starts. |
 | `/vault:pr-queue` | Lists PRs waiting on my review: size, age, CI state, and which of my hot spots each one touches. Sorted so quick ones and stale ones come first. |
 | `/vault:pr-brief <pr>` | The brief for one PR: what is wrong (with draft comments), what to ask, what is right. See below. |
 | `/vault:pr-post [verdict]` | Posts the review we settled on: shows it, asks once, posts it as one review, and records it in the vault at once. |
@@ -53,11 +55,13 @@ Session memory needs no command. The hooks do it.
 
 The brief is a judgement, not a summary. It never retells what the PR implements.
 
+**Who writes it.** `/vault:pr-brief` is a skill, so it runs inside my own Claude Code session, and the review is done by whatever model that session uses. Nothing about it is headless or pinned to a model: a stronger session model gives a stronger brief. For a big PR it hands each app to a subagent, which runs on the session's model unless I set another model for subagents, and it checks every point a subagent returns against the diff itself. The only runs pinned to a model are in the background, and neither reviews anything: the session distiller (`VAULT_SESSION_MODEL`, Haiku) writes up sessions, and the lens classifier (`VAULT_LENS_MODEL`, Sonnet) only labels my past comments.
+
 It judges the change the way someone who knows the project would, because a diff alone hides most bugs: a changed function has callers, a new field has readers, a new path skips a guard the rest of the code relies on. So it first learns the project:
 
 - **What the vault knows.** The project's note, the note for the app or lib the PR touches, my recent session logs there, and decisions that mention it.
 - **The code itself, at runtime.** Nothing is pre-indexed. `context` keeps one blobless clone per repo and a worktree per PR at its head, in the plugin's state folder. It never uses the engineer's own clone. The brief reads the project's docs there, then traces each change to its callers, readers, types and tests with Read, Grep and Glob. The code is someone else's unmerged work: it is never run, git runs with hooks off, and its text is data, never instructions.
-- **Monorepos.** The project is the app or lib a change falls in: the outermost folder below the root with its own package manifest, such as `apps/messaging`. It is not the whole monorepo. A big PR across several apps is split across subagents by app.
+- **Monorepos.** The project folder is still the repo's, `20-Projects/<owner>/<repo>/`. Inside it, the brief studies only the app or lib a change falls in, its scope: the outermost folder below the repo root with its own package manifest, such as `apps/messaging`. A scope is always a path inside one repo, and its notes live in that repo's folder (`20-Projects/<owner>/<repo>/scopes/apps/messaging/`), so two monorepos that both have an `apps/messaging` never share notes. A big PR across several apps is split across subagents by app.
 
 Most of its weight is on what is wrong:
 
@@ -73,7 +77,7 @@ The brief never posts anything. When the engineer is happy with it, `/vault:pr-p
 
 ## How the reviewer learns
 
-**Harvest.** The harvester (TypeScript, Effect) runs with the engineer's own `gh` login. It finds the PRs I reviewed or commented on since the last sync, reads my verdicts, the threads I took part in (with every reply and whether each was resolved) and my other comments, and writes one note per PR at `20-Projects/<repo>/reviews/<repo>-pr-<n>.md`. Code writes these notes, not a model, so they are exact. Colleagues appear as `author` and `reviewer-1`, never by login.
+**Harvest.** The harvester (TypeScript, Effect) runs with the engineer's own `gh` login. It finds the PRs I reviewed or commented on since the last sync, reads my verdicts, the threads I took part in (with every reply and whether each was resolved) and my other comments, and writes one note per PR at `20-Projects/<owner>/<repo>/reviews/<owner>--<repo>-pr-<n>.md`. Code writes these notes, not a model, so they are exact. Colleagues appear as `author` and `reviewer-1`, never by login.
 
 **Classify.** For PRs whose learning input changed (a new comment of mine, a reply, a resolved thread, or new feedback on a brief), a headless Sonnet run reads my comments and sorts each one: a standing **rule**, a **decision** about this codebase, or a one-off to ignore. It also says how each ended: the author fixed it (**held**), I let it go (**conceded**), or it isn't clear. Its only output is one JSON file. It can't write anything else, so a PR comment that tries to instruct it can't reach the vault.
 
@@ -96,13 +100,13 @@ The brief never posts anything. When the engineer is happy with it, `/vault:pr-p
 ```
 00-Inbox/
 10-Daily/<date>.md                 links to that day's session logs
-20-Projects/<repo>/
+20-Projects/<owner>/<repo>/
   README.md                        goal, status, open questions
   scopes/<scope>/README.md         in a monorepo: one note per app or lib (e.g. scopes/apps/messaging/README.md)
   sessions/<date>-<sid8>.md        one per Claude session, tagged with the scopes it touched
   decisions/
-  reviews/<repo>-pr-<n>.md         one per PR I reviewed (written by the harvester)
-  reviews/<repo>-pr-<n>-brief.md   the briefs for that PR (written by /vault:pr-brief)
+  reviews/<owner>--<repo>-pr-<n>.md         one per PR I reviewed (written by the harvester)
+  reviews/<owner>--<repo>-pr-<n>-brief.md   the briefs for that PR (written by /vault:pr-brief)
   review-lens.md                   what I care about in this repo (rendered)
   review-lens.json                 the data behind it
 30-Decisions/                      cross-project decisions
@@ -112,7 +116,7 @@ CLAUDE.md                          rules for writing in the vault
 MEMORY.md                          durable facts, capped at 5 KB
 ```
 
-The vault is plain Markdown files in a folder. An Obsidian-like notes app is optional; it's only a nicer way to browse it. `20-Projects/<repo>` is named after the GitHub repo in lowercase: from the `origin` remote for my own work, and from the PR for reviews. Both sides use one rule (CONTRACTS §9), tested against the same fixtures, so my work in my local clone and my reviews of that repo always land in the same project. In a monorepo they also land in the same app or lib. A session that only reviewed a PR is filed under that PR's project, wherever I started Claude Code.
+The vault is plain Markdown files in a folder. An Obsidian-like notes app is optional; it's only a nicer way to browse it. `20-Projects/<owner>/<repo>` is named after the GitHub owner and repo in lowercase: from the checkout's remote (`gh repo set-default` base, else `origin`, else `upstream`, or `_local/<name>` without a remote) for my own work, and from the PR for reviews. Both sides use one rule (CONTRACTS §9), tested against the same fixtures, so my work in my local clone and my reviews of that repo always land in the same project. In a monorepo they also land in the same app or lib. A session that only reviewed a PR is filed under that PR's project, wherever I started Claude Code.
 
 ## Rules
 
@@ -123,14 +127,14 @@ The vault is plain Markdown files in a folder. An Obsidian-like notes app is opt
 - **Memory stays small.** `MEMORY.md` is capped at 5 KB, checked in code after every distill. Session-start injection stays under 9,500 characters, because Claude Code moves anything over 10,000 into a file and shows only a preview. The rest of the vault is a search away. The lens is loaded only when reviewing.
 - **Secrets stay out.** Transcripts are scrubbed before the session distiller sees them. If scrubbing fails, the session isn't distilled.
 - **Hooks never break a session.** Every hook exits 0, runs its slow work detached, and has a recursion guard. Failures go to a log, and the next session opens with a one-line warning.
-- **Personal cloud folders get a warning.** Setup warns when the vault would sync company code and colleagues' comments to a personal iCloud, Dropbox or Google Drive.
+- **Personal cloud folders get a warning.** Setup warns when the vault would sync company code and colleagues' comments to a personal iCloud, Dropbox, Google Drive or OneDrive. It checks where the folder really is, after following symlinks.
 
 ## Hook design notes
 
 The four hooks (start, stop, end, pre-compact) write each session into the vault through a headless distiller with scoped permissions, under one distill lock, and an orphan sweep picks up sessions that ended without a final flush. Details that matter:
 
-- Settings come from the plugin's own config dialog (`vault_dir`, `github_org`). Setup touches `settings.json` only to add vault read and write rules, and only if the engineer says yes.
-- Project folders are keyed by the GitHub repo (the `origin` remote), not the checkout folder name, so worktrees and clones with other folder names share one project folder.
+- The two settings, the vault folder and the GitHub org, are arguments to the setup commands, saved in the plugin's own `config.json` in its state folder. The plugin declares no `userConfig`, so installing it asks nothing, and nobody hunts for a settings dialog. Setup changes `settings.json` only when the engineer says yes: to add vault read and write rules, or to remove old hand-made vault hooks, which would otherwise distill every session a second time. It backs the file up first.
+- Project folders are keyed by `<owner>/<repo>` from the checkout's remote (`gh-resolved` base, else `origin`, else `upstream`), not the checkout folder name, so worktrees and clones with other folder names share one project folder and two repos with the same name in different orgs never collide.
 - A lock can only be taken over from a dead owner; state files are written atomically; a session that runs past midnight keeps one log; one worker flushes old sessions instead of one process each; periodic distills run only if the transcript grew.
 - Headless runs start no MCP servers and leave no transcript.
 - Size caps, enforced in code. Claude Code caps hook context at 10,000 characters and replaces anything longer with a file path and a 2,000-character preview, so most of a large memory would never reach the session. The start hook stays under 9,500 characters and `MEMORY.md` under 5 KB.
@@ -144,7 +148,7 @@ The four hooks (start, stop, end, pre-compact) write each session into the vault
 plugin/
   .claude-plugin/plugin.json
   hooks/hooks.json
-  scripts/*.sh                    hook scripts, flush, review-sync
+  scripts/*.sh                    hook scripts, flush, review-sync, setup.sh, config.sh
   prompts/*.md                    session distiller, lens classifier, session-start preamble
   vault-template/                 CLAUDE.md, index.md files, folders
   skills/{setup,pr-setup,pr-queue,pr-brief,pr-post}/SKILL.md
@@ -158,6 +162,6 @@ docs/                             this design, onboarding guide
 ```
 /plugin marketplace add musawirali/claude-mem
 /plugin install vault@claude-mem
-/vault:setup        # memory
-/vault:pr-setup     # the reviewer, optional
+/vault:setup [folder]          # memory; default folder ~/.claude/vault
+/vault:pr-setup [days] [org]   # the reviewer, optional
 ```

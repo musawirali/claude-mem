@@ -22,11 +22,11 @@ const BRIEF = [
   "---",
   "title: \"Brief for PR #12\"",
   "type: pr-brief",
-  "project: example-repo",
+  "project: example-org/example-repo",
   "pr: 12",
   "---",
   "",
-  "[[example-repo-pr-12]]",
+  "[[example-org--example-repo-pr-12]]",
   "",
   "## Brief 2026-12-01",
   "- [wrong] `src/a.ts:1`: old point",
@@ -49,9 +49,9 @@ const BRIEF = [
  */
 function writeBrief(markdown: string | null): { readonly vault: string; readonly brief: string } {
   const vault = mkdtempSync(join(tmpdir(), "vault-post-"))
-  const dir = join(vault, "20-Projects", "example-repo", "reviews")
+  const dir = join(vault, "20-Projects", "example-org", "example-repo", "reviews")
   mkdirSync(dir, { recursive: true })
-  const brief = join(dir, "example-repo-pr-12-brief.md")
+  const brief = join(dir, "example-org--example-repo-pr-12-brief.md")
   if (markdown !== null) writeFileSync(brief, markdown)
   return { vault, brief }
 }
@@ -112,7 +112,7 @@ describe("post", () => {
     expect(fake.calls.some((call) => call.args.some((arg) => arg.includes("page=2")))).toBe(true)
     expect(fake.calls.some((call) => call.args.some((arg) => arg.includes("page=3")))).toBe(false)
     expect(readFileSync(home.brief)).toEqual(before)
-    expect(readdirSync(join(home.vault, "20-Projects", "example-repo", "reviews"))).toEqual(["example-repo-pr-12-brief.md"])
+    expect(readdirSync(join(home.vault, "20-Projects", "example-org", "example-repo", "reviews"))).toEqual(["example-org--example-repo-pr-12-brief.md"])
   })
 
   test("an own pull request exits 6 and does not post", async () => {

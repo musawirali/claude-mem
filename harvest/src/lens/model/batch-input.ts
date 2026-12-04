@@ -8,7 +8,7 @@ import {
   PostOrigin,
   RuleId,
   RuleStatusName,
-  SafeRepo,
+  SafeProject,
   ThreadStatus,
   TuningId,
   TuningKind,
@@ -97,7 +97,7 @@ export const BatchLens = Schema.Struct({
 
 /** `<repo>-<k>.in.json`. */
 export const BatchInput = Schema.Struct({
-  repo: SafeRepo,
+  repo: SafeProject,
   lens: BatchLens,
   prs: Schema.Array(BatchPr),
 })

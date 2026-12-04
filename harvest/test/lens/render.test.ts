@@ -25,20 +25,20 @@ const daysBefore = (days: number): string => {
 const held = (pr: number, date: string): Evidence => ({ pr, date, outcome: "held", source: "organic" })
 
 /** The empty document plus the fields a test wants to replace. */
-const lens = (patch: Partial<LensDocument>): LensDocument => ({ ...emptyLens("example-repo", TODAY), ...patch })
+const lens = (patch: Partial<LensDocument>): LensDocument => ({ ...emptyLens("example-org/example-repo", TODAY), ...patch })
 
 describe("render", () => {
   test("creates an empty My rules section and keeps every heading", () => {
-    const rendered = renderLens(emptyLens("example-repo", TODAY), undefined, TODAY)
+    const rendered = renderLens(emptyLens("example-org/example-repo", TODAY), undefined, TODAY)
     expect(rendered).toContain("## My rules\n\n## What I check\n\n## Candidates\n\n## Standing decisions\n\n## Brief tuning\n\n## Weakened\n")
-    expect(rendered.startsWith("---\ntitle: Review lens — example-repo\n")).toBe(true)
+    expect(rendered.startsWith("---\ntitle: Review lens — example-org/example-repo\n")).toBe(true)
     expect(rendered).toContain("prs_reviewed: 0\n")
     const approved = renderLens(lens({
       processed: { "1": "a", "2": "b", "3": "c", "4": "d", "5": "e" },
     }), undefined, TODAY)
     expect(approved).toContain("prs_reviewed: 5\n")
     expect(rendered).toContain(
-      'What I look for when I review example-repo, learned from the reviews I post. Everything below "My rules" is rebuilt after each sync; write your own rules under "My rules".\n',
+      'What I look for when I review example-org/example-repo, learned from the reviews I post. Everything below "My rules" is rebuilt after each sync; write your own rules under "My rules".\n',
     )
   })
 
@@ -56,20 +56,20 @@ describe("render", () => {
     expect(rendered).toContain("## My rules\n- Check the lock order.  \n### Nested\nkeep this trailing space \n\n")
     expect(rendered).toContain("prs_reviewed: 2\n")
     expect(rendered).toContain(
-      "1. Check the transaction boundary. Seen 5, last 2026-12-01. [[example-repo-pr-20]] [[example-repo-pr-18]] [[example-repo-pr-17]]\n",
+      "1. Check the transaction boundary. Seen 5, last 2026-12-01. [[example-org--example-repo-pr-20]] [[example-org--example-repo-pr-18]] [[example-org--example-repo-pr-17]]\n",
     )
-    expect(rendered).toContain("2. Name the lock order. Seen 2, last 2026-10-01. [[example-repo-pr-9]] [[example-repo-pr-8]]\n")
-    expect(rendered).toContain("- Ask why this cache exists. Last 2026-11-01. [[example-repo-pr-7]]\n")
-    expect(rendered).toContain("- 2026-12-01: Use Effect for this boundary. [[example-repo-pr-20]]\n")
-    expect(rendered).toContain("- 2026-11-01: Keep the lock order. [[example-repo-pr-7]]\n")
+    expect(rendered).toContain("2. Name the lock order. Seen 2, last 2026-10-01. [[example-org--example-repo-pr-9]] [[example-org--example-repo-pr-8]]\n")
+    expect(rendered).toContain("- Ask why this cache exists. Last 2026-11-01. [[example-org--example-repo-pr-7]]\n")
+    expect(rendered).toContain("- 2026-12-01: Use Effect for this boundary. [[example-org--example-repo-pr-20]]\n")
+    expect(rendered).toContain("- 2026-11-01: Keep the lock order. [[example-org--example-repo-pr-7]]\n")
     expect(rendered).toContain("- Look for: Missing index. (2\u00d7)\n")
     expect(rendered).toContain("- Skip: Generated file. (1\u00d7)\n")
     expect(rendered).toContain("- Style: Name the invariant. (1\u00d7)\n")
     expect(rendered.includes("One inferred hint.")).toBe(false)
     expect(rendered).toContain(
-      "3. Flag a missing index. Seen 2, last 2026-09-03. [[example-repo-pr-1]] [[example-repo-pr-2]]\n",
+      "3. Flag a missing index. Seen 2, last 2026-09-03. [[example-org--example-repo-pr-1]] [[example-org--example-repo-pr-2]]\n",
     )
-    expect(rendered).toContain("- Require a migration rollback. conceded in [[example-repo-pr-6]] [[example-repo-pr-5]]\n")
+    expect(rendered).toContain("- Require a migration rollback. conceded in [[example-org--example-repo-pr-6]] [[example-org--example-repo-pr-5]]\n")
     expect(rendered.includes("not raised since")).toBe(false)
   })
 
@@ -86,7 +86,7 @@ describe("render", () => {
       }],
     })
     const rendered = renderLens(document, undefined, TODAY)
-    expect(rendered).toContain("- Both reasons. conceded in [[example-repo-pr-2]] [[example-repo-pr-3]]\n")
+    expect(rendered).toContain("- Both reasons. conceded in [[example-org--example-repo-pr-2]] [[example-org--example-repo-pr-3]]\n")
     expect(rendered.includes("not raised since")).toBe(false)
   })
 
@@ -201,7 +201,7 @@ describe("render caps", () => {
     expect(renderLens(emptyLens("123", TODAY), undefined, TODAY)).toContain("project: \"123\"\n")
     expect(renderLens(emptyLens("-web", TODAY), undefined, TODAY)).toContain("project: \"-web\"\n")
     expect(renderLens(emptyLens(" yes", TODAY), undefined, TODAY)).toContain("project: \" yes\"\n")
-    expect(renderLens(emptyLens("example-repo", TODAY), undefined, TODAY)).toContain("project: example-repo\n")
+    expect(renderLens(emptyLens("example-org/example-repo", TODAY), undefined, TODAY)).toContain("project: example-org/example-repo\n")
   })
 
   test("keeps My rules across a fenced heading, a near-miss heading, and CRLF", () => {
@@ -222,21 +222,21 @@ describe("render caps", () => {
       "gone",
       "",
     ].join("\n")
-    const fencedRender = renderLens(emptyLens("example-repo", TODAY), fenced, TODAY)
+    const fencedRender = renderLens(emptyLens("example-org/example-repo", TODAY), fenced, TODAY)
     expect(fencedRender).toContain("still mine")
     expect(fencedRender).toContain("still fenced")
     expect(fencedRender).toContain("after fence")
     expect(fencedRender.includes("gone")).toBe(false)
     const near = ["## My ruleset", "wipe me", "## My rules", "keep this", "## Other", "drop"].join("\n")
-    const nearRender = renderLens(emptyLens("example-repo", TODAY), near, TODAY)
+    const nearRender = renderLens(emptyLens("example-org/example-repo", TODAY), near, TODAY)
     expect(nearRender).toContain("keep this")
     expect(nearRender.includes("wipe me")).toBe(false)
     const crlf = "## My rules\r\nkeep\r\n"
-    const crlfRender = renderLens(emptyLens("example-repo", TODAY), crlf, TODAY)
+    const crlfRender = renderLens(emptyLens("example-org/example-repo", TODAY), crlf, TODAY)
     expect(crlfRender).toContain("## My rules\r\nkeep\r\n\r\n## What I check")
     expect(crlfRender.includes("## My rules\r\nkeep\r\n\n## What I check")).toBe(false)
     const blank = "## My rules\r\nkeep\r\n\r\n"
-    expect(renderLens(emptyLens("example-repo", TODAY), blank, TODAY)).toContain("## My rules\r\nkeep\r\n\r\n## What I check")
+    expect(renderLens(emptyLens("example-org/example-repo", TODAY), blank, TODAY)).toContain("## My rules\r\nkeep\r\n\r\n## What I check")
   })
 })
 

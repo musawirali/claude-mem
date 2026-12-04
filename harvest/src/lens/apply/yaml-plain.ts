@@ -5,7 +5,7 @@ const YAML_RESERVED = /^(?:true|false|null|yes|no|on|off|~)$/iu
 const YAML_NUMBER = /^[-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?$/u
 
 /** Characters that are safe inside an unquoted YAML scalar, including the em dash. */
-const YAML_PLAIN = /^[A-Za-z0-9 ._\u2014-]+$/u
+const YAML_PLAIN = /^[A-Za-z0-9 ._/\u2014-]+$/u
 
 /**
  * Quotes a YAML scalar when a plain one would not round-trip as this string.

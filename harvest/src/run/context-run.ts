@@ -20,6 +20,7 @@ import { rankRelated } from "../memory/rank-related.ts"
 import { loadScrubber } from "../scrub/load-scrubber.ts"
 import { readHarvestDocs } from "../state/read-harvest.ts"
 import { readReviewSync, writeReviewSync } from "../state/review-sync.ts"
+import { clearLensState } from "../state/clear-lens.ts"
 import { atomicWrite } from "../vault/atomic-write.ts"
 import { briefRelativePath, briefStateName, lensRelativePath, noteRelativePath } from "../vault/note-path.ts"
 import type { HarvestedPr } from "../model/harvested-pr.ts"
@@ -66,7 +67,7 @@ function sinceReview(
   return Effect.gen(function* () {
     const ref = { owner: record.owner, repo: record.repo, number: record.number }
     const compared = yield* client.fetchCompare(ref, oid, record.headSha)
-    const name = briefStateName(record.repo, record.number, `since-${sha7(oid)}.diff`)
+    const name = briefStateName(record.owner, record.repo, record.number, `since-${sha7(oid)}.diff`)
     const diff = yield* writeDiff(fs, path, stateDir, name, compared.diff, scrub)
     const index = record.commits.findIndex((commit) => commit.oid === oid)
     const commits = index >= 0 ? record.commits.slice(index + 1) : record.commits
@@ -92,7 +93,9 @@ export function runContext(config: HarvestConfig, ref: PrRef): Effect.Effect<
     const fs = yield* FileSystem.FileSystem
     const path = yield* Path.Path
     const scrub = yield* loadScrubber(config.patternsPath)
-    const stored = yield* readReviewSync(config.stateDir)
+    const loaded = yield* readReviewSync(config.stateDir)
+    if (loaded.resetLens) yield* clearLensState(config.stateDir)
+    const stored = loaded.sync
     const login = yield* client.viewerLogin()
     const processed = yield* processPr({
       ref, login, ignore: config.ignoreLogins, vaultDir: config.vaultDir, stateDir: config.stateDir, scrub,
@@ -145,7 +148,7 @@ function headDiff(
   return Effect.gen(function* () {
     const ref = { owner: record.owner, repo: record.repo, number: record.number }
     const diffText = yield* client.fetchDiff(ref)
-    const name = briefStateName(record.repo, record.number, `${sha7(record.headSha)}.diff`)
+    const name = briefStateName(record.owner, record.repo, record.number, `${sha7(record.headSha)}.diff`)
     return yield* writeDiff(fs, path, config.stateDir, name, diffText, scrub)
   })
 }
@@ -174,9 +177,10 @@ function existingLens(
   fs: FileSystem.FileSystem,
   path: Path.Path,
   vaultDir: string,
+  owner: string,
   repo: string,
 ): Effect.Effect<string | null, VaultWriteError> {
-  const lens = lensRelativePath(repo)
+  const lens = lensRelativePath(owner, repo)
   return fs.exists(path.join(vaultDir, ...lens.split("/"))).pipe(
     Effect.mapError((error) => new VaultWriteError({ message: error.message, path: lens })),
     Effect.map((exists) => exists ? lens : null),
@@ -207,7 +211,7 @@ function assembleContext(
 ): Effect.Effect<ContextDocument, HarvestError, FileSystem.FileSystem | Path.Path | VaultLogger | CodeRemote | RepoQuery | IdentityListsService> {
   return Effect.gen(function* () {
     const docs = yield* readHarvestDocs(config.stateDir)
-    const lensPath = yield* existingLens(fs, path, config.vaultDir, record.repo)
+    const lensPath = yield* existingLens(fs, path, config.vaultDir, record.owner, record.repo)
     const vaultDir = yield* realVault(fs, config.vaultDir)
     const code = yield* codeFor(config, record)
     const extra = yield* loadContextMemory(config.vaultDir, record, docs, code.memoryScopes)
@@ -216,8 +220,8 @@ function assembleContext(
       code: code.code,
       codeError: code.codeError,
       pr: record, login, ignore: config.ignoreLogins, vaultDir,
-      notePath: noteRelativePath(record.repo, record.number),
-      briefPath: briefRelativePath(record.repo, record.number),
+      notePath: noteRelativePath(record.owner, record.repo, record.number),
+      briefPath: briefRelativePath(record.owner, record.repo, record.number),
       lensPath, diff, since,
       related: doc === null ? [] : rankRelated(doc, docs),
       ...extra,

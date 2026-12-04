@@ -44,6 +44,6 @@ describe("related notes", () => {
     expect(ranked.map((item) => item.pr)).toEqual([2, 3])
     expect(ranked[0]?.overlap).toBe(1.5)
     expect(ranked[0]?.threads.map((thread) => thread.path)).toEqual(["src/a.ts"])
-    expect(ranked[0]?.path).toBe("20-Projects/widget/reviews/widget-pr-2.md")
+    expect(ranked[0]?.path).toBe("20-Projects/acme/widget/reviews/acme--widget-pr-2.md")
   })
 })

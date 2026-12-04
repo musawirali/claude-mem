@@ -1,45 +1,40 @@
-import { repoKey } from "../identity/repo-key.ts"
+import { flatKey, repoKey } from "../identity/index.ts"
 
 /**
- * Lowercase repo key used in every vault and state path. CONTRACTS §9a.
+ * Vault-relative path of a PR note. The flat key keeps the file unique across the vault.
  */
-function vaultRepo(repo: string): string {
-  return repoKey(repo)
-}
-
-/**
- * Vault-relative path of a PR note. The repo key keeps the file unique across the vault.
- */
-export function noteRelativePath(repo: string, number: number): string {
-  const name = vaultRepo(repo)
-  return `20-Projects/${name}/reviews/${name}-pr-${number}.md`
+export function noteRelativePath(owner: string, repo: string, number: number): string {
+  const ownerKey = repoKey(owner)
+  const name = flatKey(owner, repo)
+  return `20-Projects/${ownerKey}/${repoKey(repo)}/reviews/${name}-pr-${number}.md`
 }
 
 /**
  * Vault-relative path of the brief the skill writes. The harvester only links it.
  */
-export function briefRelativePath(repo: string, number: number): string {
-  const name = vaultRepo(repo)
-  return `20-Projects/${name}/reviews/${name}-pr-${number}-brief.md`
+export function briefRelativePath(owner: string, repo: string, number: number): string {
+  const ownerKey = repoKey(owner)
+  const name = flatKey(owner, repo)
+  return `20-Projects/${ownerKey}/${repoKey(repo)}/reviews/${name}-pr-${number}-brief.md`
 }
 
 /**
  * Vault-relative path of the rendered review lens.
  */
-export function lensRelativePath(repo: string): string {
-  return `20-Projects/${vaultRepo(repo)}/review-lens.md`
+export function lensRelativePath(owner: string, repo: string): string {
+  return `20-Projects/${repoKey(owner)}/${repoKey(repo)}/review-lens.md`
 }
 
 /**
- * File name of `<state>/harvest/<key>-<n>.json`. `<key>` is the repo key.
+ * Relative path of `<state>/harvest/<owner>/<repo>-<n>.json`, under `harvest/`.
  */
-export function harvestJsonName(repo: string, number: number): string {
-  return `${vaultRepo(repo)}-${number}.json`
+export function harvestJsonName(owner: string, repo: string, number: number): string {
+  return `${repoKey(owner)}/${repoKey(repo)}-${number}.json`
 }
 
 /**
- * File name of `<state>/briefs/<key>-<n>-<rest>`. `<key>` is the repo key.
+ * Relative path of `<state>/briefs/<owner>/<repo>-<n>-<rest>`, under `briefs/`.
  */
-export function briefStateName(repo: string, number: number, rest: string): string {
-  return `${vaultRepo(repo)}-${number}-${rest}`
+export function briefStateName(owner: string, repo: string, number: number, rest: string): string {
+  return `${repoKey(owner)}/${repoKey(repo)}-${number}-${rest}`
 }

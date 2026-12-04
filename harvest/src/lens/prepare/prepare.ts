@@ -3,11 +3,10 @@ import type { LensBatchRef, LensEffect, LensPrepareInput, LensPrepareResult } fr
 import { todayUtc } from "../dates.ts"
 import { invalid } from "../errors.ts"
 import { logEvent } from "../log.ts"
-import { readNames, readRequired } from "../io/read.ts"
+import { readRequired } from "../io/read.ts"
 import type { LensDocument } from "../model/lens-document.ts"
-import { lensDir } from "../paths.ts"
 import { readPending } from "../read-pending.ts"
-import { dedupeRefs, parsePrFile, type PrRef } from "../pr-ref.ts"
+import { dedupeRefs, parsePrFile, projectOf, type PrRef } from "../pr-ref.ts"
 import { gateAttempts } from "./gate.ts"
 import { recoverLeftovers } from "./leftovers.ts"
 import { loadLens } from "./load-lenses.ts"
@@ -32,9 +31,8 @@ export const lensPrepare = (input: LensPrepareInput): LensEffect<LensPrepareResu
     const today = yield* todayUtc
     const requested = yield* readRefs(input.changedFile)
     const pending = yield* readPending(input.stateDir)
-    const names = yield* readNames(lensDir(input.stateDir))
     const known = dedupeRefs([...requested, ...pending])
-    const recovered = yield* recoverLeftovers(input.stateDir, names, known)
+    const recovered = yield* recoverLeftovers(input.stateDir, known)
     const selection = yield* selectFresh(input, dedupeRefs([...known, ...recovered]), today)
     const gated = yield* gateAttempts(input, selection.included)
     yield* writePending(input.stateDir, gated.kept.map((item) => item.ref))
@@ -94,7 +92,7 @@ const loadFresh = (
   lenses: Map<string, LensDocument>,
 ): LensEffect<PreparedPr | undefined> =>
   Effect.gen(function* () {
-    const document = yield* lensFor(input, ref.repo, today, lenses)
+    const document = yield* lensFor(input, projectOf(ref), today, lenses)
     const outcome = yield* loadOne(input, ref, document)
     if (outcome._tag === "HashSkip") {
       yield* logEvent(`skip ${ref.line} unchanged`)
@@ -156,13 +154,14 @@ const numbersAlone = (repo: string, alone: ReadonlySet<string>): ReadonlySet<num
   return numbers
 }
 
-/** Groups prepared PRs by repo, preserving first-seen order. */
+/** Groups prepared PRs by `<owner>/<repo>`, preserving first-seen order. */
 const groupPrepared = (items: readonly PreparedPr[]): ReadonlyMap<string, readonly PreparedPr[]> => {
   const groups = new Map<string, PreparedPr[]>()
   for (const item of items) {
-    const list = groups.get(item.ref.repo) ?? []
+    const key = projectOf(item.ref)
+    const list = groups.get(key) ?? []
     list.push(item)
-    groups.set(item.ref.repo, list)
+    groups.set(key, list)
   }
   return groups
 }

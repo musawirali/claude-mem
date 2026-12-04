@@ -8,7 +8,7 @@ import {
   PositiveInt,
   RuleId,
   RuleSource,
-  SafeRepo,
+  SafeProject,
   TuningId,
   TuningKind,
   TuningSource,
@@ -68,7 +68,7 @@ export const NextIds = Schema.Struct({
 /** `review-lens.json`. */
 export const LensDocument = Schema.Struct({
   version: Schema.Literals([LENS_VERSION]),
-  repo: SafeRepo,
+  repo: SafeProject,
   updatedAt: IsoDate,
   rules: Schema.Array(Rule),
   decisions: Schema.Array(Decision),

@@ -1,4 +1,4 @@
-/** Default GitHub org when `VAULT_GITHUB_ORG` and `--org` are both unset. Empty searches every visible repo. */
+/** Default GitHub org when no flag, no `VAULT_GITHUB_ORG`, and no saved `github_org` is set. Empty searches every visible repo. */
 export const DEFAULT_ORG = ""
 
 /** Bot logins used when `VAULT_REVIEW_IGNORE_LOGINS` is unset. */
@@ -85,8 +85,14 @@ export const LOG_COMPONENT = "harvest"
 /** Sync cursor file inside the state directory. */
 export const STATE_FILE_NAME = "review-sync.json"
 
+/** `review-sync.json` layout. A missing or different value drops the cursor and clears lens state. */
+export const REVIEW_SYNC_LAYOUT = 2
+
 /** Log file inside the state directory passed to this run. */
 export const LOG_FILE_NAME = "vault.log"
+
+/** Settings file inside the state directory. Written by `config.sh`. */
+export const CONFIG_FILE_NAME = "config.json"
 
 /** Unicode minus used in the note's diff stats. */
 export const MINUS = "\u2212"
@@ -106,7 +112,7 @@ export const MS_PER_DAY = 86_400_000
 /** Shown when a GitHub account was deleted. */
 export const GHOST_LOGIN = "ghost"
 
-/** Vault root when no env var and no flag is set. */
+/** Vault root when no flag, no `VAULT_DIR`, and no saved `vault_dir` is set. */
 export const DEFAULT_VAULT_DIR = "~/.claude/vault"
 
 /** State root when `VAULT_STATE_DIR` is unset. */

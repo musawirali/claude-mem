@@ -3,7 +3,7 @@ name: pr-post
 description: Post the review I settled on for someone else's pull request to GitHub, after I confirm it, and record it in my memory at once.
 argument-hint: "[comment | approve | request-changes] [pr]"
 disable-model-invocation: true
-allowed-tools: 'Bash(node "${CLAUDE_PLUGIN_ROOT}/dist/harvest.mjs" post *) Bash(env VAULT_DIR=* VAULT_GITHUB_ORG=* "${CLAUDE_PLUGIN_ROOT}/scripts/review-sync.sh" --pr * --foreground) Read Edit Write'
+allowed-tools: 'Bash("${CLAUDE_PLUGIN_ROOT}/scripts/config.sh") Bash(node "${CLAUDE_PLUGIN_ROOT}/dist/harvest.mjs" post *) Bash("${CLAUDE_PLUGIN_ROOT}/scripts/review-sync.sh" --pr * --foreground) Read Edit Write'
 ---
 
 # Post my review
@@ -49,7 +49,7 @@ Ask: "Post this review to <owner/repo>#<n> as <verdict>?" Post only on a clear y
 
 ## 4. Post it
 
-1. In the vault (`${user_config.vault_dir}`, with a leading `~` expanded), append a section to the end of `20-Projects/<repo>/reviews/<repo>-pr-<n>-brief.md`, where `<repo>` is the repo name in lowercase (the same file the brief wrote). Keep everything already in the file as it is. If the file doesn't exist, create it first with the brief's frontmatter (`title: "Brief for PR #<n>"`, `type: pr-brief`, `project: <repo>`, `pr: <n>`) and a `[[<repo>-pr-<n>]]` line.
+1. In the vault, append a section to the end of `memory.briefPath` from this session's brief (or, without one, `20-Projects/<owner>/<repo>/reviews/<owner>--<repo>-pr-<n>-brief.md` with owner and repo lowercased). The vault is `memory.vaultDir` from this session's brief; without one, run `"${CLAUDE_PLUGIN_ROOT}/scripts/config.sh"` and use its `vault_dir`. Keep everything already in the file as it is. If the file doesn't exist, create it first with the brief's frontmatter (`title: "Brief for PR #<n>"`, `type: pr-brief`, `project: <owner>/<repo>`, `pr: <n>`) and a `[[<owner>--<repo>-pr-<n>]]` line (using `memory.projectKey` and `memory.flatKey` when present, else lowercased owner and repo).
 
    ```
    ## Review <YYYY-MM-DD>
@@ -62,7 +62,7 @@ Ask: "Post this review to <owner/repo>#<n> as <verdict>?" Post only on a clear y
 2. Run:
 
    ```
-   node "${CLAUDE_PLUGIN_ROOT}/dist/harvest.mjs" post --pr "<owner/repo#n>" --event <COMMENT|APPROVE|REQUEST_CHANGES> --vault "${user_config.vault_dir}" --org "${user_config.github_org}"
+   node "${CLAUDE_PLUGIN_ROOT}/dist/harvest.mjs" post --pr "<owner/repo#n>" --event <COMMENT|APPROVE|REQUEST_CHANGES>
    ```
 
    - Exit 0: append `- [posted] <url>` to that section. Say it's posted, with the link. Say how many comments went on their lines and how many into the review body: GitHub only takes a comment on a line that is in the diff.
@@ -80,7 +80,7 @@ Ask: "Post this review to <owner/repo>#<n> as <verdict>?" Post only on a clear y
 3. After a successful post, run this in the background (the Bash tool's `run_in_background`):
 
    ```
-   env VAULT_DIR="${user_config.vault_dir}" VAULT_GITHUB_ORG="${user_config.github_org}" "${CLAUDE_PLUGIN_ROOT}/scripts/review-sync.sh" --pr "<owner/repo#n>" --foreground
+   "${CLAUDE_PLUGIN_ROOT}/scripts/review-sync.sh" --pr "<owner/repo#n>" --foreground
    ```
 
    It records the review in my memory now, instead of at the next background sync. Don't wait for it. If it fails, say the next background sync will pick the review up.

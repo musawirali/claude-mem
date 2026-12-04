@@ -142,7 +142,7 @@ function storePr(
   doc: HarvestedPr,
 ): Effect.Effect<ProcessedPr, VaultWriteError, FileSystem.FileSystem | Path.Path | VaultLogger> {
   return Effect.gen(function* () {
-    const briefPath = services.path.join(input.vaultDir, ...briefRelativePath(record.repo, record.number).split("/"))
+    const briefPath = services.path.join(input.vaultDir, ...briefRelativePath(record.owner, record.repo, record.number).split("/"))
     const modified = yield* briefModified(services.fs, briefPath)
     const hash = learningHash(doc)
     const changed = learningChanged(hash, input.previousHash, modified, input.previousSyncedAt)

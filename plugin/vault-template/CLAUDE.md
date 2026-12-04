@@ -6,12 +6,13 @@ This vault is one engineer's memory. It is plain Markdown files in a folder. An 
 
 - `00-Inbox/` — raw capture. Has an index.
 - `10-Daily/<date>.md` — one note per day, with a link to each session log from that day. No index.
-- `20-Projects/<repo>/` — one folder per repository. The repo folder has an index.
+- `20-Projects/<owner>/<repo>/` — one folder per repository, grouped under its owner (or `_local/<name>` without a remote). The project folder has an index; the parent `<owner>/` folder does not.
   - `README.md` — goal, status, open questions.
+  - `scopes/<scope>/README.md` — in a monorepo, one note per app or lib. No index.
   - `sessions/<date>-<sid>.md` — one log per Claude session. No index.
   - `decisions/` — decisions for this repo. Has an index.
-  - `reviews/<repo>-pr-<n>.md` — one note per pull request the engineer reviewed.
-  - `reviews/<repo>-pr-<n>-brief.md` — briefs for that pull request.
+  - `reviews/<owner>--<repo>-pr-<n>.md` — one note per pull request the engineer reviewed.
+  - `reviews/<owner>--<repo>-pr-<n>-brief.md` — briefs for that pull request.
   - `review-lens.json` — lens data.
   - `review-lens.md` — the rendered lens. The `## My rules` section belongs to the engineer. Everything below it is rebuilt after each sync.
 - `30-Decisions/` — decisions that apply across projects. Has an index.
@@ -20,13 +21,13 @@ This vault is one engineer's memory. It is plain Markdown files in a folder. An 
 - `MEMORY.md` — durable facts. A hook enforces the byte cap after each session distill.
 - `CLAUDE.md` — this file.
 
-`sessions/`, `reviews/`, and `10-Daily/` do not have an index. Link a pull request note as `[[<repo>-pr-<n>]]`.
+`20-Projects/<owner>/`, `scopes/`, `sessions/`, `reviews/`, and `10-Daily/` do not have an index. Link a pull request note as `[[<owner>--<repo>-pr-<n>]]`.
 
 ## Who writes the review notes
 
-`reviews/<repo>-pr-<n>.md` has one writer: the harvester. It rewrites the whole file on each sync. Do not edit it.
+`reviews/<owner>--<repo>-pr-<n>.md` has one writer: the harvester. It rewrites the whole file on each sync. Do not edit it.
 
-`reviews/<repo>-pr-<n>-brief.md` has one writer: the brief skill. Feedback the engineer gives during a session is appended under the latest `## Brief` section as `- [feedback] ...` lines.
+`reviews/<owner>--<repo>-pr-<n>-brief.md` has one writer: the brief skill. Feedback the engineer gives during a session is appended under the latest `## Brief` section as `- [feedback] ...` lines.
 
 `review-lens.json` is written only by the lens apply step. In `review-lens.md`, leave `## My rules` untouched and do not edit the sections below it; those are rebuilt.
 

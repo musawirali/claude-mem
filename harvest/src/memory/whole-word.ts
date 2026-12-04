@@ -1,3 +1,5 @@
+import { asciiLower } from "../identity/ascii.ts"
+
 const WORD_CHAR = /[A-Za-z0-9._/-]/u
 
 /**
@@ -16,7 +18,16 @@ export function hasWholeWord(text: string, term: string): boolean {
   return false
 }
 
-/** True when both edges of a match are boundaries. */
+/**
+ * True when `term` occurs in `text` as a whole word, ignoring ASCII case.
+ */
+export function hasWholeWordFold(text: string, term: string): boolean {
+  return hasWholeWord(asciiLower(text), asciiLower(term))
+}
+
+/**
+ * True when both edges of `[start, end)` are outside the text or not word characters.
+ */
 function bounded(text: string, start: number, end: number): boolean {
   return edge(text, start - 1) && edge(text, end)
 }

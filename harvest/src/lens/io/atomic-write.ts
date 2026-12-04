@@ -52,15 +52,3 @@ const run = <A>(file: string, effect: Effect.Effect<A, PlatformError.PlatformErr
 /** A temporary name in the destination's directory. */
 const hiddenTemp = (destination: string): string =>
   `.${path.basename(destination)}.${process.pid}.${randomBytes(TEMP_SUFFIX_BYTES).toString("hex")}.tmp`
-
-/** Removes a file when it exists. A missing file is success. */
-export const removeIfPresent = (file: string) =>
-  Effect.gen(function* () {
-    const fs = yield* FileSystem.FileSystem
-    const exists = yield* run(file, fs.exists(file))
-    if (!exists) {
-      return
-    }
-    yield* logEvent(`remove ${file}`)
-    yield* run(file, fs.remove(file))
-  })

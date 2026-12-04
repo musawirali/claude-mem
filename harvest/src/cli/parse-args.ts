@@ -5,12 +5,13 @@ import { EVENT_INVALID, EVENT_MISSING } from "../post/constants.ts"
 import { isReviewEvent } from "../post/event.ts"
 import type { ReviewEvent } from "../post/review-schema.ts"
 import { parsePrRef } from "./parse-pr-ref.ts"
+import { barePull, type BarePull } from "./bare-pull.ts"
 import { USAGE } from "./usage.ts"
 
 /** What the process should run, after the subcommand words are read. */
 export type Command =
   | { readonly _tag: "sync"; readonly since: string | undefined; readonly days: number | undefined; readonly pr: PrRef | undefined }
-  | { readonly _tag: "context"; readonly pr: PrRef }
+  | { readonly _tag: "context"; readonly pr: PrRef | BarePull }
   | { readonly _tag: "queue" }
   | { readonly _tag: "lens-prepare"; readonly changed: string }
   | { readonly _tag: "lens-apply"; readonly batch: string }
@@ -75,7 +76,23 @@ function collect(argv: readonly string[]): Effect.Effect<{ readonly words: reado
 }
 
 /**
- * Requires a pull-request flag and parses it.
+ * `context` accepts `owner/repo#n`, a pull-request URL, or a bare number.
+ */
+function contextCommand(
+  flags: ReadonlyMap<string, string>,
+  env: Readonly<Record<string, string | undefined>>,
+): Effect.Effect<Command, BadArgumentsError> {
+  const raw = flags.get("--pr")
+  if (raw === undefined || raw.length === 0) return Effect.fail(bad("missing --pr"))
+  const bare = barePull(raw)
+  if (bare !== null) return Effect.succeed({ _tag: "context", pr: bare })
+  const pr = parsePrRef(raw, env)
+  if (pr === null) return Effect.fail(bad("--pr must look like owner/repo#123, a pull request URL, or a pull request number"))
+  return Effect.succeed({ _tag: "context", pr })
+}
+
+/**
+ * Requires a pull-request flag and parses it. A bare number is not accepted.
  */
 function requirePr(
   flags: ReadonlyMap<string, string>,
@@ -157,7 +174,7 @@ function commandFrom(
   const [first, second] = words
   if (first === undefined) return syncCommand(flags, env)
   if (first === "sync" && second === undefined) return syncCommand(flags, env)
-  if (first === "context" && second === undefined) return requirePr(flags, env).pipe(Effect.map((pr) => ({ _tag: "context" as const, pr })))
+  if (first === "context" && second === undefined) return contextCommand(flags, env)
   if (first === "queue" && second === undefined) return Effect.succeed({ _tag: "queue" })
   if (first === "post" && second === undefined) return postCommand(flags, env)
   if (first === "lens" && second === "prepare" && words.length === 2) {

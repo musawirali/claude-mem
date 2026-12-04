@@ -1,3 +1,5 @@
+import { asciiLower } from "../identity/ascii.ts"
+
 const SAFE_NAME = /^[A-Za-z0-9._-]+$/u
 
 /**
@@ -16,8 +18,8 @@ export interface PrRef {
 }
 
 /**
- * Stable key used to dedupe search hits.
+ * Stable lowercase key used to dedupe search hits and to name review-sync entries.
  */
 export function prRefKey(ref: PrRef): string {
-  return `${ref.owner}/${ref.repo}#${ref.number}`
+  return `${asciiLower(ref.owner)}/${asciiLower(ref.repo)}#${ref.number}`
 }

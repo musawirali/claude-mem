@@ -1,4 +1,5 @@
 import { VOICE_LIMIT, VOICE_MAX_CHARS, VOICE_MIN_CHARS } from "../constants.ts"
+import { sameProject } from "../identity/project-key.ts"
 import type { HarvestedComment, HarvestedPr } from "../model/harvested-pr.ts"
 import type { MyVoice } from "./context-fields.ts"
 
@@ -12,8 +13,8 @@ interface VoiceLine {
 /**
  * One comment per other pull request in this repo, newest first. This pull request is left out.
  */
-export function myVoice(docs: readonly HarvestedPr[], repo: string, number: number): readonly MyVoice[] {
-  const lines = docs.flatMap((doc) => doc.repo === repo && doc.number !== number ? newestLine(doc) : [])
+export function myVoice(docs: readonly HarvestedPr[], owner: string, repo: string, number: number): readonly MyVoice[] {
+  const lines = docs.flatMap((doc) => sameProject(doc.owner, doc.repo, owner, repo) && doc.number !== number ? newestLine(doc) : [])
   lines.sort((left, right) => right.at.localeCompare(left.at) || right.pr - left.pr)
   return lines.slice(0, VOICE_LIMIT).map((line) => ({ pr: line.pr, body: line.body }))
 }

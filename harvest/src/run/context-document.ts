@@ -4,6 +4,7 @@ import type { PullRequestRecord } from "../domain/pull-request-record.ts"
 import { isBot } from "../github/is-bot.ts"
 import { isMe } from "../github/is-me.ts"
 import type { ContextExtras } from "../memory/context-fields.ts"
+import { flatKey, projectKey } from "../identity/project-key.ts"
 import type { RelatedNote } from "../memory/rank-related.ts"
 import { cutTo } from "../note/cut-body.ts"
 import { fileKind } from "../path/file-kind.ts"
@@ -68,6 +69,8 @@ export interface ContextDocument {
     readonly notePath: string
     readonly briefPath: string
     readonly lensPath: string | null
+    readonly projectKey: string
+    readonly flatKey: string
     readonly related: readonly RelatedNote[]
   } & ContextExtras
 }
@@ -202,6 +205,8 @@ function memorySection(input: ContextSource): ContextDocument["memory"] {
     notePath: input.notePath,
     briefPath: input.briefPath,
     lensPath: input.lensPath,
+    projectKey: projectKey(input.pr.owner, input.pr.repo),
+    flatKey: flatKey(input.pr.owner, input.pr.repo),
     related: input.related,
     recentFeedback: input.recentFeedback,
     fileRules: input.fileRules,

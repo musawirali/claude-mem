@@ -19,14 +19,14 @@ Judge the change the way someone who knows the project would. A diff alone hides
 
 ## 1. Find the PR
 
-The argument is `$ARGUMENTS`. Accept a number, `owner/repo#n` or a PR URL. For a bare number, take `owner/repo` from `git remote get-url origin` in the current directory. With no argument, say so and suggest `/vault:pr-queue`.
+The argument is `$ARGUMENTS`. Accept a number, `owner/repo#n` or a PR URL. Pass it straight to `context` below: for a bare number, `context` resolves `owner/repo` from the current directory's git remotes. With no argument, say so and suggest `/vault:pr-queue`.
 
 ## 2. Load the context
 
 Run, with the PR reference quoted:
 
 ```
-node "${CLAUDE_PLUGIN_ROOT}/dist/harvest.mjs" context --pr "<owner/repo#n>" --vault "${user_config.vault_dir}" --org "${user_config.github_org}"
+node "${CLAUDE_PLUGIN_ROOT}/dist/harvest.mjs" context --pr "<pr>"
 ```
 
 The first time a repo is reviewed, this clones it into the plugin's cache, which can take a few minutes for a big repo: say so once before you run it. Later briefs only fetch what changed.
@@ -147,7 +147,7 @@ Use this layout and leave out empty sections:
 **Wrong**
 1. `path:line`: <what is wrong and what breaks, 40 words at most.>
    > <draft comment, 30 words at most>
-2. `path:line`, `path:line`: <how this breaks my point.> You asked for this in [[<repo>-pr-<m>]].
+2. `path:line`, `path:line`: <how this breaks my point.> You asked for this in [[<memory.flatKey>-pr-<m>]].
    > <draft comment that fits each place>
 
 **Not sure**
@@ -166,7 +166,7 @@ The review time estimate is rough: about one minute for every 20 changed lines o
 
 ## 6. Save the brief
 
-Write the brief's points to the brief file at `memory.briefPath` (relative to `memory.vaultDir`). Below, `<repo-name>` is the repo key: the repo name in lowercase, as in `memory.briefPath`. The lens later compares these points with what I actually post, and that is how the brief learns what I care about. Only this skill writes that file; never edit the PR note next to it, which the harvester owns.
+Write the brief's points to the brief file at `memory.briefPath` (relative to `memory.vaultDir`). Use `memory.projectKey` (`<owner>/<repo>`, lowercase) for `project:` frontmatter and `memory.flatKey` (`<owner>--<repo>`, lowercase) for PR wikilinks; never derive them yourself. The lens later compares these points with what I actually post, and that is how the brief learns what I care about. Only this skill writes that file; never edit the PR note next to it, which the harvester owns.
 
 If the file doesn't exist, create it:
 
@@ -174,18 +174,18 @@ If the file doesn't exist, create it:
 ---
 title: "Brief for PR #<n>"
 type: pr-brief
-project: <repo-name>
+project: <memory.projectKey>
 pr: <n>
 ---
 
-[[<repo-name>-pr-<n>]]
+[[<memory.flatKey>-pr-<n>]]
 ```
 
 Then append a section at the end. Keep earlier sections as they are. One line per point; no draft comments here:
 
 ```
 ## Brief <YYYY-MM-DD>
-- [wrong] `path:line`: <one line> <(from [[<repo-name>-pr-<m>]]) when it came from the lens or a past thread>
+- [wrong] `path:line`: <one line> <(from [[<memory.flatKey>-pr-<m>]]) when it came from the lens or a past thread>
 - [unsure] `path:line`: <one line>
 - [right] `path:line`: <one line>
 - [skim] <files>
@@ -198,7 +198,7 @@ When I react to the brief, append it at once under the latest Brief section of t
 - "That's noise", "that's fine" or "I don't care about that": `- [feedback] noise: <the kind of point, in general terms>`
 - "You missed X", or I raise something the brief didn't, or a Right point turns out to be wrong: `- [feedback] missed: <the kind of thing>`
 - "Say it like this", "make that a Wrong, not a question", "name the constant you'd use", or I rewrite a draft comment before posting it: `- [feedback] style: <how I want that kind of point worded or filed>`
-- A standing rule I state ("always check X here", "never flag Y"): also add it as one line under `## My rules` in the lens at `memory.lensPath`. If the lens doesn't exist yet, create `20-Projects/<repo-name>/review-lens.md` with frontmatter (`title: Review lens — <repo-name>`, `type: review-lens`, `project: <repo-name>`) and a `## My rules` section holding that line. Edit nothing else in the lens: the rest is rebuilt from data after each sync, and `## My rules` is kept as written.
+- A standing rule I state ("always check X here", "never flag Y"): also add it as one line under `## My rules` in the lens at `memory.lensPath`. If the lens doesn't exist yet, create `20-Projects/<memory.projectKey>/review-lens.md` with frontmatter (`title: Review lens — <memory.projectKey>`, `type: review-lens`, `project: <memory.projectKey>`) and a `## My rules` section holding that line. Edit nothing else in the lens: the rest is rebuilt from data after each sync, and `## My rules` is kept as written.
 
 When I ask for more comments, or to change one, write them the same way: short, in my voice, one point each, anchored to `path:line`, ready to paste. Don't post them. If I say a comment is too long, rewrite it shorter and add `- [feedback] style: shorter draft comments` so the next brief starts shorter.
 

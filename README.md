@@ -10,8 +10,8 @@ Engineers: read [docs/ONBOARDING.md](docs/ONBOARDING.md). Install:
 ```
 /plugin marketplace add musawirali/claude-mem
 /plugin install vault@claude-mem
-/vault:setup        # memory
-/vault:pr-setup     # the reviewer, optional
+/vault:setup [folder]          # memory; default folder ~/.claude/vault
+/vault:pr-setup [days] [org]   # the reviewer, optional
 ```
 
 Memory needs `jq` and Claude Code. The reviewer also needs `gh` (logged in), `git` and Node 22.19 or newer. You can use memory alone.
@@ -20,8 +20,8 @@ Memory needs `jq` and Claude Code. The reviewer also needs `gh` (logged in), `gi
 
 | Command | What it does |
 |---|---|
-| `/vault:setup` | Checks `jq` and Claude Code, creates the vault. Memory only |
-| `/vault:pr-setup [days]` | Turns on the reviewer: checks `gh`, `git` and Node, imports your past reviews (90 days by default, `0` for none) |
+| `/vault:setup [folder]` | Checks `jq` and Claude Code, then creates the vault, or connects a folder of notes you already have. Offers to remove hooks and skills left from a vault set up by hand. Memory only |
+| `/vault:pr-setup [days] [org]` | Turns on the reviewer: checks `gh`, `git` and Node, imports your past reviews (90 days by default, `0` for none), and can limit it to one GitHub org |
 | `/vault:pr-queue` | PRs waiting on you, re-reviews and small ones first |
 | `/vault:pr-brief <pr>` | What's wrong and what's right in one PR, with draft comments |
 | `/vault:pr-post [comment\|approve\|request-changes]` | Posts the review you settled on, after you say yes, and records it in memory at once |
@@ -30,7 +30,7 @@ Memory needs `jq` and Claude Code. The reviewer also needs `gh` (logged in), `gi
 
 - **Hooks** (`plugin/hooks/hooks.json`, `plugin/scripts/`) write each session into the vault. Once the reviewer is set up, they also start a review sync at most every 6 hours.
 - **The harvester** (`plugin/dist/harvest.mjs`, source in `harvest/`) reads your posted reviews with `gh` and writes one note per PR with colleagues' names replaced and secrets scrubbed. Its only write to GitHub is `post`, which `/vault:pr-post` runs once you say yes.
-- **The review lens** (`20-Projects/<repo>/review-lens.md`) is built from those notes. A small model only labels each of your comments; code does the counting, ageing and ranking, so the lens can't drift on its own. `## My rules` at the top is yours to edit.
+- **The review lens** (`20-Projects/<owner>/<repo>/review-lens.md`) is built from those notes. A small model only labels each of your comments; code does the counting, ageing and ranking, so the lens can't drift on its own. `## My rules` at the top is yours to edit.
 - **The brief** studies the project before it judges the change. It reads your vault's notes about the project, then the code itself in a copy of the repo at the PR's head, kept in `~/.claude/vault-state/code/` (never your own clone). It traces callers, types and tests, and applies the lens and your past comments on the same files. In a monorepo, the project is the app or lib the PR touches.
 
 Design: [docs/DESIGN.md](docs/DESIGN.md). Interfaces between the pieces: [docs/CONTRACTS.md](docs/CONTRACTS.md).
@@ -40,9 +40,9 @@ Design: [docs/DESIGN.md](docs/DESIGN.md). Interfaces between the pieces: [docs/C
 ```
 .claude-plugin/marketplace.json   marketplace with one plugin: vault
 plugin/
-  .claude-plugin/plugin.json      manifest and the two settings (vault folder, GitHub org)
+  .claude-plugin/plugin.json      manifest
   hooks/hooks.json
-  scripts/*.sh                    hook scripts, flush, review sync
+  scripts/*.sh                    hook scripts, flush, review sync, setup and settings
   prompts/*.md                    session distiller, lens classifier, session-start preamble, plain-language rules
   shared/secret-patterns.txt      secret scrubber patterns, shared by the scripts and the harvester
   vault-template/                 starting vault
@@ -50,6 +50,7 @@ plugin/
   dist/harvest.mjs                bundled harvester, committed
 harvest/                          harvester and lens engine (TypeScript, Effect), with tests
 test/hooks/run.sh                 hook tests
+test/setup/run.sh                 setup and settings tests
 docs/                             design, contracts, onboarding
 ```
 
@@ -58,6 +59,7 @@ docs/                             design, contracts, onboarding
 ```bash
 cd harvest && bun install && bun test && bun run typecheck && bun run build   # rebuilds plugin/dist/harvest.mjs
 test/hooks/run.sh                                                             # hook tests
+test/setup/run.sh                                                             # setup and settings tests
 shellcheck -x plugin/scripts/*.sh
 claude plugin validate ./plugin
 ```

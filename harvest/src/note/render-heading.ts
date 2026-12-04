@@ -1,5 +1,6 @@
 import { MID_DOT, MINUS } from "../constants.ts"
 import type { PullRequestRecord } from "../domain/pull-request-record.ts"
+import { flatKey } from "../identity/project-key.ts"
 import { oneLine } from "./one-line.ts"
 
 /**
@@ -13,7 +14,7 @@ export function renderHeading(pr: PullRequestRecord): string {
  * The size line. The brief link is included only when that file already exists.
  */
 export function renderMeta(pr: PullRequestRecord, briefExists: boolean): string {
-  const brief = briefExists ? `[[${pr.repo}-pr-${pr.number}-brief|brief]] ${MID_DOT} ` : ""
+  const brief = briefExists ? `[[${flatKey(pr.owner, pr.repo)}-pr-${pr.number}-brief|brief]] ${MID_DOT} ` : ""
   const stats = `+${pr.additions} ${MINUS}${pr.deletions} in ${pr.changedFiles} files`
   return `${brief}${stats} ${MID_DOT} ${pr.state}`
 }

@@ -8,6 +8,7 @@ import type { HarvestError } from "../errors/exit-code-for.ts"
 import { dedupeRefs } from "../github/dedupe-refs.ts"
 import { GithubClient } from "../github/github-client.ts"
 import { directReviewQuery, teamReviewQuery } from "../github/search-queries.ts"
+import { sameProject } from "../identity/project-key.ts"
 import { hotSpots } from "../memory/hot-spots.ts"
 import type { HarvestedPr } from "../model/harvested-pr.ts"
 import { readHarvestDocs } from "../state/read-harvest.ts"
@@ -35,10 +36,12 @@ function requested(direct: ReadonlySet<string>, ref: PrRef): "direct" | "team" {
 }
 
 /**
- * Hot spots for one repo, from the harvested JSON already on disk.
+ * Hot spots for one project, from the harvested JSON already on disk.
  */
-function spotsFor(docs: readonly HarvestedPr[], repo: string) {
-  return hotSpots(docs.flatMap((doc) => doc.repo === repo ? doc.threads.map((thread) => ({ pr: doc.number, path: thread.path })) : []))
+function spotsFor(docs: readonly HarvestedPr[], owner: string, repo: string) {
+  return hotSpots(docs.flatMap((doc) => sameProject(doc.owner, doc.repo, owner, repo)
+    ? doc.threads.map((thread) => ({ pr: doc.number, path: thread.path }))
+    : []))
 }
 
 /**
@@ -104,7 +107,7 @@ function keptRow(
     files: record.files,
     reviews: reviewPoints(record),
     commits: record.commits,
-    spots: spotsFor(docs, record.repo),
+    spots: spotsFor(docs, record.owner, record.repo),
   })
 }
 

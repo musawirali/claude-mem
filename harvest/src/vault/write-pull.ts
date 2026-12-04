@@ -17,8 +17,8 @@ export function writePull(
   doc: HarvestedPr,
   note: string,
 ): Effect.Effect<void, VaultWriteError> {
-  const notePath = path.join(vaultDir, ...noteRelativePath(doc.repo, doc.number).split("/"))
-  const jsonPath = path.join(stateDir, "harvest", harvestJsonName(doc.repo, doc.number))
+  const notePath = path.join(vaultDir, ...noteRelativePath(doc.owner, doc.repo, doc.number).split("/"))
+  const jsonPath = path.join(stateDir, "harvest", harvestJsonName(doc.owner, doc.repo, doc.number))
   return Effect.gen(function* () {
     yield* atomicWrite(fs, path, jsonPath, `${JSON.stringify(doc)}\n`)
     yield* atomicWrite(fs, path, notePath, note)

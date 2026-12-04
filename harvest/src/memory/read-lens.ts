@@ -5,13 +5,13 @@ import { VaultLogger } from "../log/vault-logger.ts"
 import type { LensStamp } from "./context-fields.ts"
 
 /**
- * Reads `review-lens.json` for one repo. A missing or unreadable file is null and is logged.
+ * Reads `review-lens.json` for one project key. A missing or unreadable file is null and is logged.
  */
 export function readRepoLens(
   vaultDir: string,
-  repo: string,
+  project: string,
 ): Effect.Effect<LensStamp | null, never, FileSystem.FileSystem | VaultLogger> {
-  const file = lensJsonFile(vaultDir, repo)
+  const file = lensJsonFile(vaultDir, project)
   return Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem
     const logger = yield* VaultLogger

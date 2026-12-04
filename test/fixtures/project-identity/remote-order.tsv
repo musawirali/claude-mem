@@ -1,0 +1,24 @@
+# case<TAB>remotes<TAB>gh-resolved-base<TAB>expected key
+# Tests §9a remote resolution order: first remote yielding a valid key from
+# (1) remote.<name>.gh-resolved = base (sorted by remote name on ties),
+# (2) origin, (3) upstream.
+# - case: short test label.
+# - remotes: semicolon-separated name=url entries (split on first '='); empty for no remotes.
+# - gh-resolved-base: comma-separated remote names with remote.<name>.gh-resolved=base; empty for none.
+# - expected key: <owner>/<repo>, or empty when no remote yields a valid key
+#   (hooks then fall back to _local/<name> or _local/_scratch; context --pr <n> exits 2).
+# Columns are separated by single tabs; parse by splitting on tabs without collapsing empty fields.
+gh-resolved-beats-origin	origin=git@github.com:ada/shop.git;upstream=git@github.com:acme/shop.git	upstream	acme/shop
+gh-resolved-custom-remote	origin=https://github.com/ada/shop.git;parent=https://github.com/acme/shop.git	parent	acme/shop
+gh-resolved-tie-sorted	origin=https://github.com/ada/shop.git;zeta=https://github.com/globex/shop.git;alpha=https://github.com/acme/shop.git	zeta,alpha	acme/shop
+gh-resolved-invalid-falls-to-origin	origin=https://github.com/acme/shop.git;upstream=file:///tmp/parent.git	upstream	acme/shop
+gh-resolved-missing-remote-falls-to-origin	origin=https://github.com/acme/shop.git	upstream	acme/shop
+gh-resolved-tie-first-invalid-uses-second	origin=https://github.com/ada/shop.git;alpha=file:///tmp/bad.git;beta=https://github.com/acme/shop.git	beta,alpha	acme/shop
+origin-beats-upstream	origin=https://github.com/acme/k8s.git;upstream=https://github.com/kubernetes/kubernetes.git		acme/k8s
+origin-only	origin=git@github.com:Acme/Shop.git		acme/shop
+upstream-when-no-origin	upstream=https://github.com/acme/shop.git		acme/shop
+origin-invalid-falls-to-upstream	origin=file:///Users/ada/mirror/shop.git;upstream=https://github.com/acme/shop.git		acme/shop
+origin-bad-name-falls-to-upstream	origin=https://github.com/acme/My Repo.git;upstream=https://github.com/acme/shop.git		acme/shop
+all-remotes-invalid	origin=file:///tmp/a/b.git;upstream=/Users/ada/code/shop		
+only-other-remote-ignored	mirror=https://github.com/acme/shop.git		
+no-remotes			

@@ -34,7 +34,7 @@ export const HarvestedThread = Schema.Struct({
 })
 
 /**
- * The lens's view of `<state>/harvest/<repo>-<n>.json`.
+ * The lens's view of `<state>/harvest/<owner>/<repo>-<n>.json`.
  * Excess keys are ignored so the harvester can store more than the lens reads.
  * It matches the fields lens reads from harvest's `src/model/harvested-pr.ts`. Extra fields are ignored.
  */

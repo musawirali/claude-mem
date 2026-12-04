@@ -10,8 +10,11 @@ import { runLens } from "./run.ts"
 /** Owner used by every synthetic PR. */
 export const OWNER = "example-org"
 
-/** Default repo. */
+/** Default repo name. The project key is `example-org/example-repo`. */
 export const REPO = "example-repo"
+
+/** Lowercase project key stored in lens, batch, and classifier files. */
+export const PROJECT = `${OWNER}/${REPO}`
 
 /** Byte cap used when a test is not exercising the cap. */
 export const WIDE_BYTES = DEFAULT_BATCH_BYTES
@@ -54,7 +57,7 @@ export const writeHarvest = (
   number: number,
   activity: string,
   body?: string,
-): Promise<void> => writeJson(harvestFile(home.state, repo, number), harvested(repo, number, activity, body))
+): Promise<void> => writeJson(harvestFile(home.state, `${OWNER}/${repo}`, number), harvested(repo, number, activity, body))
 
 /**
  * Writes a changed-file and runs prepare.

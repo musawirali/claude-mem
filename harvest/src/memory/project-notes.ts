@@ -1,16 +1,16 @@
 import { Effect, FileSystem, Path } from "effect"
 import { ATOM_NOTE_LIMIT, DECISION_NOTE_LIMIT, PROJECT_NOTE_LIMIT, SCOPE_NOTE_LIMIT } from "../constants.ts"
-import { repoKey } from "../identity/index.ts"
+import { projectKey, repoKey } from "../identity/index.ts"
 import { PROJECTS_DIR } from "../lens/constants.ts"
 import type { ProjectNote } from "./context-fields.ts"
 import { notesInDir, readVaultNote } from "./note-file.ts"
 import {
   chooseDecisions,
   chooseSessions,
-  mentionTerms,
   scopePaths,
   selectMentions,
   sessionScope,
+  type MentionTarget,
 } from "./project-note-select.ts"
 import type { DatedNote } from "./project-note-select.ts"
 
@@ -28,23 +28,25 @@ const ATOMS_DIR = "40-Atoms"
  */
 export function projectNotes(
   vaultDir: string,
+  owner: string,
   repo: string,
   scopes: readonly string[],
 ): Effect.Effect<readonly ProjectNote[], never, FileSystem.FileSystem | Path.Path> {
   return Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem
     const path = yield* Path.Path
-    const key = repoKey(repo)
-    const root = `${PROJECTS_DIR}/${key}`
+    const ownerKey = repoKey(owner)
+    const repoSegment = repoKey(repo)
+    const root = `${PROJECTS_DIR}/${ownerKey}/${repoSegment}`
+    const target: MentionTarget = { projectKey: projectKey(owner, repo), repoName: repo, scopes }
     const notes: ProjectNote[] = []
     yield* pushExisting(notes, fs, path, vaultDir, `${root}/${README_FILE}`, "project", "")
     for (const scope of scopePaths(scopes).slice(0, SCOPE_NOTE_LIMIT)) {
       yield* pushExisting(notes, fs, path, vaultDir, scopeReadme(root, scope), "scope", scope)
     }
-    const sessions = yield* sessionNotes(fs, path, vaultDir, key, scopes)
-    const terms = mentionTerms(key, scopes)
-    const decisions = yield* decisionNotes(fs, path, vaultDir, root, scopes, terms)
-    const atoms = yield* mentioned(fs, path, vaultDir, [ATOMS_DIR], terms, scopes, "atom", ATOM_NOTE_LIMIT)
+    const sessions = yield* sessionNotes(fs, path, vaultDir, root, scopes)
+    const decisions = yield* decisionNotes(fs, path, vaultDir, root, target)
+    const atoms = yield* mentioned(fs, path, vaultDir, [ATOMS_DIR], target, "atom", ATOM_NOTE_LIMIT)
     return [...notes, ...sessions, ...decisions, ...atoms].slice(0, PROJECT_NOTE_LIMIT)
   })
 }
@@ -66,7 +68,7 @@ function pushExisting(
   })
 }
 
-/** `20-Projects/<repo>/scopes/<scope>/README.md`. */
+/** `20-Projects/<owner>/<repo>/scopes/<scope>/README.md`. */
 function scopeReadme(root: string, scope: string): string {
   return `${root}/${SCOPES_DIR}/${scope}/${README_FILE}`
 }
@@ -80,13 +82,12 @@ function decisionNotes(
   path: Path.Path,
   vaultDir: string,
   root: string,
-  scopes: readonly string[],
-  terms: readonly string[],
+  target: MentionTarget,
 ): Effect.Effect<readonly ProjectNote[]> {
   return Effect.gen(function* () {
     const local = yield* notesInDir(fs, path, vaultDir, `${root}/${PROJECT_DECISIONS_DIR}`)
     const vault = yield* notesInDir(fs, path, vaultDir, VAULT_DECISIONS_DIR)
-    return chooseDecisions(local, vault, terms, scopes, DECISION_NOTE_LIMIT)
+    return chooseDecisions(local, vault, target, DECISION_NOTE_LIMIT)
   })
 }
 
@@ -95,11 +96,11 @@ function sessionNotes(
   fs: FileSystem.FileSystem,
   path: Path.Path,
   vaultDir: string,
-  key: string,
+  root: string,
   scopes: readonly string[],
 ): Effect.Effect<readonly ProjectNote[]> {
   return Effect.gen(function* () {
-    const logs = yield* notesInDir(fs, path, vaultDir, `${PROJECTS_DIR}/${key}/${SESSIONS_DIR}`)
+    const logs = yield* notesInDir(fs, path, vaultDir, `${root}/${SESSIONS_DIR}`)
     return chooseSessions(logs, scopes).map((log) => sessionNote(log, scopes))
   })
 }
@@ -115,8 +116,7 @@ function mentioned(
   path: Path.Path,
   vaultDir: string,
   directories: readonly string[],
-  terms: readonly string[],
-  scopes: readonly string[],
+  target: MentionTarget,
   kind: ProjectNote["kind"],
   limit: number,
 ): Effect.Effect<readonly ProjectNote[]> {
@@ -126,6 +126,6 @@ function mentioned(
       const found = yield* notesInDir(fs, path, vaultDir, directory)
       for (const note of found) collected.push(note)
     }
-    return selectMentions(collected, terms, scopes, kind, limit)
+    return selectMentions(collected, target, kind, limit)
   })
 }

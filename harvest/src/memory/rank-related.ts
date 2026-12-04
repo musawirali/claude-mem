@@ -2,6 +2,7 @@ import { RELATED_COMMENT_CHARS, RELATED_LIMIT } from "../constants.ts"
 import { threadStatus } from "../domain/thread-status.ts"
 import type { HarvestedPr, HarvestedThread } from "../model/harvested-pr.ts"
 import { cutTo } from "../note/cut-body.ts"
+import { sameProject } from "../identity/project-key.ts"
 import { noteRelativePath } from "../vault/note-path.ts"
 import { relatedScore } from "./related-score.ts"
 
@@ -41,13 +42,13 @@ export function rankRelated(current: HarvestedPr, others: readonly HarvestedPr[]
   const currentFiles = (current.files ?? []).map((file) => file.path)
   const currentSet = new Set(currentFiles)
   const ranked = others.flatMap((other) => {
-    if (other.repo !== current.repo || other.number === current.number) return []
+    if (!sameProject(other.owner, other.repo, current.owner, current.repo) || other.number === current.number) return []
     const files = (other.files ?? []).map((file) => file.path)
     const overlap = relatedScore(currentFiles, files)
     if (overlap <= 0) return []
     const shared = new Set(files.filter((file) => currentSet.has(file)))
     return [{
-      path: noteRelativePath(other.repo, other.number),
+      path: noteRelativePath(other.owner, other.repo, other.number),
       pr: other.number,
       overlap,
       myVerdict: other.myVerdict ?? "NONE",

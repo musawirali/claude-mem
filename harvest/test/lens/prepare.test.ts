@@ -8,7 +8,7 @@ import type { BatchPr } from "../../src/lens/model/batch-input.ts"
 import { BatchInput } from "../../src/lens/model/batch-input.ts"
 import { Schema } from "effect"
 import { digest, makeHome, readText, removeHome, writeJson, writeText, type Home } from "./support/home.ts"
-import { cutOversized, oversizedBody, prepareChanged, writeHarvest, OWNER, REPO } from "./support/sample.ts"
+import { cutOversized, oversizedBody, prepareChanged, writeHarvest, OWNER, PROJECT, REPO } from "./support/sample.ts"
 import { isInvalid, runFail, runLens } from "./support/run.ts"
 
 describe("prepare", () => {
@@ -21,12 +21,12 @@ describe("prepare", () => {
       return true
     }
     try {
-      await writeJson(harvestFile(home.state, REPO, 10), harvestBody())
+      await writeJson(harvestFile(home.state, PROJECT, 10), harvestBody())
       await writeText(briefPath(home), briefText())
       const prepared = await prepareChanged(home, [`${OWNER}/${REPO}#10`])
       expect(prepared.batches).toHaveLength(1)
       const batch = prepared.batches[0]
-      expect(batch?.repo).toBe(REPO)
+      expect(batch?.repo).toBe(PROJECT)
       expect(batch?.out.endsWith(`${REPO}-1.out.json`)).toBe(true)
       const decoded = Schema.decodeUnknownSync(BatchInput)(JSON.parse(await readText(batch?.in ?? "")))
       const pr = decoded.prs[0]
@@ -124,8 +124,8 @@ describe("prepare", () => {
         `${OWNER}/${REPO}#2`,
         `${OWNER}/${REPO}#4`,
       ], 2)
-      const repoBatches = prepared.batches.filter((batch) => batch.repo === REPO)
-      expect(prepared.batches.map((batch) => batch.repo)).toEqual(["acme-web", REPO])
+      const repoBatches = prepared.batches.filter((batch) => batch.repo === PROJECT)
+      expect(prepared.batches.map((batch) => batch.repo)).toEqual([`${OWNER}/acme-web`, PROJECT])
       expect(prepared.batches[0]?.in.endsWith("acme-web-1.in.json")).toBe(true)
       expect(repoBatches).toHaveLength(1)
       const decoded = Schema.decodeUnknownSync(BatchInput)(JSON.parse(await readText(repoBatches[0]?.in ?? "")))
@@ -190,7 +190,7 @@ describe("prepare", () => {
     const home = await makeHome()
     try {
       await writeHarvest(home, REPO, 10, "2026-12-01")
-      await writeText(path.join(lensDir(home.state), `${REPO}-1.in.json`), orphanIn())
+      await writeText(path.join(lensDir(home.state), OWNER, `${REPO}-1.in.json`), orphanIn())
       const prepared = await prepareChanged(home, [])
       expect(prepared.batches).toHaveLength(1)
       expect(await readText(pendingPath(home.state))).toBe(`${OWNER}/${REPO}#10\n`)
@@ -204,7 +204,7 @@ describe("prepare", () => {
     const home = await makeHome()
     try {
       await writeHarvest(home, REPO, 10, "2026-12-01")
-      await writeText(path.join(lensDir(home.state), "garbage.in.json"), "not json")
+      await writeText(path.join(lensDir(home.state), OWNER, "garbage.in.json"), "not json")
       const logged = await capture(() => prepareChanged(home, [`${OWNER}/${REPO}#10`]))
       expect(logged.value.batches).toHaveLength(1)
       expect(logged.stderr).toContain("ERROR unreadable leftover")
@@ -243,7 +243,7 @@ describe("prepare", () => {
       await writeHarvest(home, REPO, 3, "2026-11-03", "b")
       const wide = await prepareChanged(home, lines(1, 2, 3))
       const decoded = Schema.decodeUnknownSync(BatchInput)(JSON.parse(await readText(wide.batches[0]?.in ?? "")))
-      const two = batchFileBytes(REPO, decoded.lens, decoded.prs.filter((pr) => pr.pr !== 3).map(wrap))
+      const two = batchFileBytes(PROJECT, decoded.lens, decoded.prs.filter((pr) => pr.pr !== 3).map(wrap))
       const prepared = await prepareChanged(home, lines(1, 2, 3), 40, two)
       const batch = Schema.decodeUnknownSync(BatchInput)(JSON.parse(await readText(prepared.batches[0]?.in ?? "")))
       expect(prepared.batches).toHaveLength(1)
@@ -297,7 +297,7 @@ describe("prepare", () => {
       expect(logged.value.batches).toEqual([])
       expect(logged.stderr).toContain(`ERROR drop ${OWNER}/${REPO}#1`)
       expect(await readText(pendingPath(home.state))).toBe("")
-      expect(countOf(JSON.parse(await readText(attemptsPath(home.state))), `${REPO}#2`)).toBe(2)
+      expect(countOf(JSON.parse(await readText(attemptsPath(home.state))), `${PROJECT}#2`)).toBe(2)
     } finally {
       await removeHome(home)
     }
@@ -331,7 +331,7 @@ describe("prepare", () => {
       expect(await readText(attemptsPath(home.state))).toBe("not json")
       const batch = broken.value.batches[0] ?? fail("no batch")
       await runFail(lensApply({ batchFile: batch.in, vaultDir: home.vault, stateDir: home.state }))
-      expect(countOf(JSON.parse(await readText(attemptsPath(home.state))), `${REPO}#10`)).toBe(1)
+      expect(countOf(JSON.parse(await readText(attemptsPath(home.state))), `${PROJECT}#10`)).toBe(1)
       await writeText(attemptsPath(home.state), `{"${REPO}#10":{"hash":"abc","count":"nope"}}\n`)
       const decoded = await capture(() => prepareChanged(home, [`${OWNER}/${REPO}#10`]))
       expect(decoded.value.batches).toHaveLength(1)
@@ -470,11 +470,11 @@ const briefText = (): string => [
 
 /** Absolute brief path for PR 10. */
 const briefPath = (home: Home): string =>
-  path.join(home.vault, "20-Projects", REPO, "reviews", `${REPO}-pr-10-brief.md`)
+  path.join(home.vault, "20-Projects", OWNER, REPO, "reviews", `${OWNER}--${REPO}-pr-10-brief.md`)
 
 /** A batch input left on disk with no matching changed line. */
 const orphanIn = (): string => `${JSON.stringify({
-  repo: REPO,
+  repo: PROJECT,
   lens: { rules: [], decisions: [], tuning: [] },
   prs: [{
     pr: 10,
@@ -490,7 +490,7 @@ const orphanIn = (): string => `${JSON.stringify({
 
 /** A classifier file that creates one organic rule. */
 const validOut = (pr: number, date: string): unknown => ({
-  repo: REPO,
+  repo: PROJECT,
   prs: [{
     pr,
     date,
@@ -503,7 +503,7 @@ const validOut = (pr: number, date: string): unknown => ({
 /** File names currently in the lens state directory. */
 const listLens = async (home: Home): Promise<string[]> => {
   const { readdir } = await import("node:fs/promises")
-  return readdir(lensDir(home.state))
+  return readdir(path.join(lensDir(home.state), OWNER))
 }
 
 /** Stops a test when a batch that must exist was not written. */

@@ -11,7 +11,7 @@ var __export = (target, all) => {
 };
 
 // src/main.ts
-import { dirname as dirname2, join as join4 } from "node:path";
+import { dirname as dirname2, join as join5 } from "node:path";
 import { fileURLToPath as fileURLToPath2 } from "node:url";
 
 // node_modules/effect/dist/Context.js
@@ -36424,6 +36424,20 @@ function nodeVersionSupported(version) {
   return minor >= MIN_MINOR;
 }
 
+// src/cli/bare-pull.ts
+var BARE_PR = /^[1-9][0-9]*$/u;
+function barePull(value3) {
+  if (!BARE_PR.test(value3))
+    return null;
+  const number3 = Number(value3);
+  if (!Number.isSafeInteger(number3))
+    return null;
+  return { _tag: "bare", number: number3 };
+}
+function isBarePull(value3) {
+  return "_tag" in value3 && value3._tag === "bare";
+}
+
 // src/errors/bad-arguments-error.ts
 class BadArgumentsError extends exports_Data.TaggedError("BadArgumentsError") {
 }
@@ -36484,7 +36498,9 @@ var EXIT_OWN_PR = 6;
 var EXIT_POST_UNKNOWN = 7;
 var LOG_COMPONENT = "harvest";
 var STATE_FILE_NAME = "review-sync.json";
+var REVIEW_SYNC_LAYOUT = 2;
 var LOG_FILE_NAME = "vault.log";
+var CONFIG_FILE_NAME = "config.json";
 var MINUS = "−";
 var ELLIPSIS = "…";
 var MID_DOT = "·";
@@ -36573,13 +36589,36 @@ var GIT_PATH_REFUSED = "git path is outside the code cache";
 var GIT_URL_REFUSED = "git remote url is not allowed";
 var GIT_SHA_REFUSED = "git sha is not 40 or 64 lowercase hex characters";
 
+// src/identity/ascii.ts
+var ASCII_SPACE = /[ \t\n\r\f\v]/u;
+function isAsciiSpace(char) {
+  return char !== undefined && ASCII_SPACE.test(char);
+}
+function trimAscii(value3) {
+  let start = 0;
+  let end3 = value3.length;
+  while (start < end3 && isAsciiSpace(value3[start]))
+    start += 1;
+  while (end3 > start && isAsciiSpace(value3[end3 - 1]))
+    end3 -= 1;
+  return value3.slice(start, end3);
+}
+function asciiLower(value3) {
+  let out = "";
+  for (const char of value3) {
+    const code = char.codePointAt(0);
+    out += code !== undefined && code >= 65 && code <= 90 ? String.fromCodePoint(code + 32) : char;
+  }
+  return out;
+}
+
 // src/domain/pr-ref.ts
 var SAFE_NAME = /^[A-Za-z0-9._-]+$/u;
 function isSafePrName(name) {
   return SAFE_NAME.test(name) && name !== "." && name !== "..";
 }
 function prRefKey(ref) {
-  return `${ref.owner}/${ref.repo}#${ref.number}`;
+  return `${asciiLower(ref.owner)}/${asciiLower(ref.repo)}#${ref.number}`;
 }
 
 // src/code/git-host.ts
@@ -36661,7 +36700,7 @@ function sameHost(host, env) {
 // src/cli/usage.ts
 var USAGE = [
   "usage: harvest [sync] [--vault <dir>] [--state <dir>] [--org <org>] [--since <ISO-8601> | --days <n>] [--pr <owner/repo#n|URL>]",
-  "       harvest context --pr <owner/repo#n|URL> [--vault <dir>] [--state <dir>] [--org <org>]",
+  "       harvest context --pr <owner/repo#n|URL|n> [--vault <dir>] [--state <dir>] [--org <org>]",
   "       harvest queue [--vault <dir>] [--state <dir>] [--org <org>]",
   "       harvest lens prepare --changed <file> [--vault <dir>] [--state <dir>] [--org <org>]",
   "       harvest lens apply --batch <file> [--vault <dir>] [--state <dir>] [--org <org>]",
@@ -36710,6 +36749,18 @@ function collect2(argv) {
     index2 = read3;
   }
   return exports_Effect.succeed({ words, flags });
+}
+function contextCommand(flags, env) {
+  const raw = flags.get("--pr");
+  if (raw === undefined || raw.length === 0)
+    return exports_Effect.fail(bad("missing --pr"));
+  const bare = barePull(raw);
+  if (bare !== null)
+    return exports_Effect.succeed({ _tag: "context", pr: bare });
+  const pr = parsePrRef(raw, env);
+  if (pr === null)
+    return exports_Effect.fail(bad("--pr must look like owner/repo#123, a pull request URL, or a pull request number"));
+  return exports_Effect.succeed({ _tag: "context", pr });
 }
 function requirePr(flags, env) {
   const raw = flags.get("--pr");
@@ -36766,7 +36817,7 @@ function commandFrom(words, flags, env) {
   if (first === "sync" && second === undefined)
     return syncCommand(flags, env);
   if (first === "context" && second === undefined)
-    return requirePr(flags, env).pipe(exports_Effect.map((pr) => ({ _tag: "context", pr })));
+    return contextCommand(flags, env);
   if (first === "queue" && second === undefined)
     return exports_Effect.succeed({ _tag: "queue" });
   if (first === "post" && second === undefined)
@@ -36818,15 +36869,14 @@ function absolutePath(value3, env) {
 
 // src/config/org-name.ts
 var ORG_NAME = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$/;
-function resolveOrg(orgFlag, env) {
+function resolveOrg(orgFlag, env, savedOrg) {
   if (orgFlag !== undefined)
     return orgFlag;
-  const fromVault = env["VAULT_GITHUB_ORG"];
-  if (fromVault !== undefined)
-    return fromVault;
-  const fromPlugin = env["CLAUDE_PLUGIN_OPTION_GITHUB_ORG"];
-  if (fromPlugin !== undefined)
-    return fromPlugin;
+  const fromEnv = env["VAULT_GITHUB_ORG"];
+  if (fromEnv !== undefined)
+    return fromEnv;
+  if (savedOrg !== undefined)
+    return savedOrg;
   return DEFAULT_ORG;
 }
 function orgError(org) {
@@ -36848,33 +36898,101 @@ function positiveInt(env, key5, fallback) {
 }
 
 // src/config/resolve-setting.ts
-function resolveSetting(env, names, fallback) {
-  const fromVault = names.vault === undefined ? undefined : env[names.vault];
-  if (fromVault !== undefined && fromVault.length > 0)
-    return expandHome(fromVault, env);
-  const fromPlugin = names.plugin === undefined ? undefined : env[names.plugin];
-  if (fromPlugin !== undefined && fromPlugin.length > 0)
-    return expandHome(fromPlugin, env);
+function resolveSetting(env, name, fallback) {
+  const fromEnv = env[name];
+  if (fromEnv !== undefined && fromEnv.length > 0)
+    return expandHome(fromEnv, env);
   return expandHome(fallback, env);
+}
+function resolveVaultDir(vaultFlag, env, savedVault) {
+  if (vaultFlag !== undefined) {
+    const expanded = expandHome(vaultFlag, env);
+    if (expanded.length > 0)
+      return expanded;
+  }
+  const saved = savedVault !== undefined && savedVault.length > 0 ? savedVault : DEFAULT_VAULT_DIR;
+  return resolveSetting(env, "VAULT_DIR", saved);
+}
+
+// src/config/saved-settings.ts
+import { join as join4 } from "node:path";
+var NO_SAVED_SETTINGS = { vaultDir: undefined, org: undefined };
+var NOT_JSON = "config file is not valid JSON";
+var NOT_SETTINGS = "config file must be a JSON object with string settings";
+var UNREADABLE = "config file cannot be read";
+var SavedSettingsFile = exports_Schema.Struct({
+  vault_dir: exports_Schema.optionalKey(exports_Schema.String),
+  github_org: exports_Schema.optionalKey(exports_Schema.String)
+});
+function readSavedSettings(stateDir) {
+  const file = join4(stateDir, CONFIG_FILE_NAME);
+  return exports_Effect.gen(function* () {
+    const text = yield* readConfigText(file);
+    if (text === undefined)
+      return NO_SAVED_SETTINGS;
+    return yield* decodeSaved(text, file);
+  });
+}
+function readConfigText(file) {
+  return exports_Effect.gen(function* () {
+    const fs = yield* exports_FileSystem.FileSystem;
+    return yield* fs.readFileString(file).pipe(exports_Effect.catch((error) => onReadError(file, error)));
+  });
+}
+function onReadError(file, error) {
+  if (error.reason._tag === "NotFound")
+    return exports_Effect.succeed(undefined);
+  return exports_Effect.fail(invalidConfig(file, UNREADABLE));
+}
+function decodeSaved(text, file) {
+  return exports_Effect.gen(function* () {
+    const raw = yield* parseConfigJson(text, file);
+    const decoded = yield* exports_Schema.decodeUnknownEffect(SavedSettingsFile)(raw).pipe(exports_Effect.mapError(() => invalidConfig(file, NOT_SETTINGS)));
+    return toSaved(decoded);
+  });
+}
+function parseConfigJson(text, file) {
+  return exports_Effect.try({
+    try: () => {
+      const parsed = JSON.parse(text);
+      return parsed;
+    },
+    catch: () => invalidConfig(file, NOT_JSON)
+  });
+}
+function toSaved(decoded) {
+  return {
+    vaultDir: "vault_dir" in decoded ? decoded.vault_dir : undefined,
+    org: "github_org" in decoded ? decoded.github_org : undefined
+  };
+}
+function invalidConfig(file, reason) {
+  return new BadArgumentsError({ message: `${reason}: ${file}` });
 }
 
 // src/config/harvest-config.ts
 function harvestConfig(args2, env, patternsPath) {
-  const org = resolveOrg(args2.org, env);
-  const error = orgError(org);
-  if (error !== null)
-    return exports_Effect.fail(error);
-  return exports_Effect.succeed(readConfig(args2, env, patternsPath, org));
+  return exports_Effect.gen(function* () {
+    const stateDir = resolveStateDir(args2, env);
+    const saved = yield* readSavedSettings(stateDir);
+    const org = resolveOrg(args2.org, env, saved.org);
+    const error = orgError(org);
+    if (error !== null)
+      return yield* error;
+    return finishConfig(args2, env, patternsPath, stateDir, saved.vaultDir, org);
+  });
 }
-function readConfig(args2, env, patternsPath, org) {
-  const vaultFlag = args2.vault === undefined ? undefined : expandHome(args2.vault, env);
+function resolveStateDir(args2, env) {
   const stateFlag = args2.state === undefined ? undefined : expandHome(args2.state, env);
-  const vaultDir = vaultFlag !== undefined && vaultFlag.length > 0 ? vaultFlag : resolveSetting(env, { vault: "VAULT_DIR", plugin: "CLAUDE_PLUGIN_OPTION_VAULT_DIR" }, DEFAULT_VAULT_DIR);
-  const stateDir = stateFlag !== undefined && stateFlag.length > 0 ? stateFlag : resolveSetting(env, { vault: "VAULT_STATE_DIR" }, DEFAULT_STATE_DIR);
+  if (stateFlag !== undefined && stateFlag.length > 0)
+    return stateFlag;
+  return resolveSetting(env, "VAULT_STATE_DIR", DEFAULT_STATE_DIR);
+}
+function finishConfig(args2, env, patternsPath, stateDir, savedVault, org) {
   const rawIgnore = env["VAULT_REVIEW_IGNORE_LOGINS"] ?? DEFAULT_IGNORE_LOGINS;
   const ignoreLogins = new Set(rawIgnore.split(",").map((item) => item.trim().toLowerCase()).filter((item) => item.length > 0));
   return {
-    vaultDir,
+    vaultDir: resolveVaultDir(args2.vault, env, savedVault),
     stateDir,
     org,
     ignoreLogins,
@@ -37421,6 +37539,334 @@ function childEnv(parent) {
       env[key5] = value3;
   }
   return env;
+}
+
+// src/identity/cwd-git.ts
+import { spawn as spawn3 } from "node:child_process";
+var CWD_GIT_TIMEOUT_MS = 120000;
+var HOOKS_OFF = ["-c", "core.hooksPath=/dev/null"];
+var GH_RESOLVED_ARGS = [
+  ...HOOKS_OFF,
+  "config",
+  "--get-regexp",
+  String.raw`^remote\.[^.]+\.gh-resolved$`,
+  "^base$"
+];
+var CONTROL = /[\u0000-\u001f\u007f]/u;
+function safeRemote(name) {
+  if (name.length === 0 || name.startsWith("-"))
+    return false;
+  if (/\s/u.test(name) || CONTROL.test(name))
+    return false;
+  return name.split("/").every((part) => part.length > 0 && part !== "." && part !== "..");
+}
+function remoteUrlArgs(name) {
+  if (!safeRemote(name))
+    return null;
+  return [...HOOKS_OFF, "remote", "get-url", "--", name];
+}
+function runCwdGit(cwd, args2, env) {
+  return exports_Effect.callback((resume, signal) => spawnGit(cwd, args2, env, resume, signal));
+}
+function spawnGit(cwd, args2, env, resume, signal) {
+  let child;
+  let timer;
+  let settled = false;
+  const stop = () => {
+    if (child !== undefined)
+      killTree2(child);
+  };
+  const finish2 = (value3) => {
+    if (settled)
+      return;
+    settled = true;
+    if (timer !== undefined)
+      clearTimeout(timer);
+    resume(exports_Effect.succeed(value3));
+  };
+  signal.addEventListener("abort", stop);
+  try {
+    child = spawn3("git", [...args2], {
+      cwd,
+      env: cwdGitEnv(env),
+      stdio: ["ignore", "pipe", "ignore"],
+      detached: true
+    });
+  } catch {
+    finish2(null);
+    return exports_Effect.sync(stop);
+  }
+  const out = [];
+  timer = setTimeout(() => {
+    stop();
+    finish2(null);
+  }, CWD_GIT_TIMEOUT_MS);
+  child.stdout?.on("data", (chunk) => {
+    out.push(chunk);
+  });
+  child.on("error", () => {
+    finish2(null);
+  });
+  child.on("close", (code) => {
+    finish2({ stdout: Buffer.concat(out).toString("utf8"), exitCode: code ?? 1 });
+  });
+  return exports_Effect.sync(stop);
+}
+function cwdGitEnv(env) {
+  const out = {};
+  for (const [key5, value3] of Object.entries(env)) {
+    if (typeof value3 === "string")
+      out[key5] = value3;
+  }
+  out["GIT_TERMINAL_PROMPT"] = "0";
+  return out;
+}
+function killTree2(child) {
+  const pid = child.pid;
+  if (pid === undefined)
+    return;
+  try {
+    process.kill(-pid, "SIGKILL");
+  } catch {
+    child.kill("SIGKILL");
+  }
+}
+var liveCwdGit = {
+  run: (cwd, args2) => runCwdGit(cwd, args2, process.env)
+};
+
+// src/identity/repo-key.ts
+var KEY_PATTERN = /^[a-z0-9._-]+$/u;
+function repoKey(name) {
+  const key5 = asciiLower(trimAscii(name));
+  if (key5 === "." || key5 === ".." || !KEY_PATTERN.test(key5))
+    return "";
+  return key5;
+}
+
+// src/identity/url-segments.ts
+var AZURE_GIT = "_git";
+function keyFromRawPath(raw) {
+  const parts2 = dropAzureGit(raw.split("/").filter((part) => part.length > 0));
+  if (parts2.length < 2)
+    return null;
+  const repo = parts2[parts2.length - 1];
+  const owner = parts2[parts2.length - 2];
+  if (owner === undefined || repo === undefined)
+    return null;
+  if (owner.startsWith("_"))
+    return null;
+  if (repoKey(owner) !== owner || repoKey(repo) !== repo)
+    return null;
+  return `${owner}/${repo}`;
+}
+function dropAzureGit(parts2) {
+  if (parts2.length < 3)
+    return parts2;
+  if (parts2[parts2.length - 2] !== AZURE_GIT)
+    return parts2;
+  const repo = parts2[parts2.length - 1];
+  if (repo === undefined)
+    return parts2;
+  return [...parts2.slice(0, -2), repo];
+}
+
+// src/identity/constants.ts
+var MARKERS_FILE = "workspace-markers.txt";
+var MANIFESTS_FILE = "project-manifests.txt";
+var SHARED_DIR = "shared";
+var PACKAGE_JSON = "package.json";
+var CARGO_TOML = "Cargo.toml";
+var WORKSPACES_KEY = "workspaces";
+var CARGO_WORKSPACE_LINE = "[workspace]";
+var GIT_SUFFIX = ".git";
+var LISTS_MISSING = "ERROR shared list missing";
+
+// src/identity/url-text.ts
+function hasWhitespace(value3) {
+  return /\s/u.test(value3);
+}
+function stripTrailingSlashes(value3) {
+  let rest = value3;
+  while (rest.endsWith("/"))
+    rest = rest.slice(0, -1);
+  return rest;
+}
+function prepareRemote(url) {
+  const trimmed = trimAscii(url);
+  if (trimmed.length === 0 || trimmed.includes(`
+`) || trimmed.includes("\r"))
+    return null;
+  const stripped = stripTrailingSlashes(trimmed);
+  if (stripped.length === 0)
+    return null;
+  const lower = asciiLower(stripped);
+  if (!lower.endsWith(GIT_SUFFIX))
+    return lower;
+  const bare = lower.slice(0, -GIT_SUFFIX.length);
+  return bare.length === 0 ? null : bare;
+}
+
+// src/identity/url-authority.ts
+var SCHEMES = new Set(["https", "http", "ssh", "git"]);
+var DIGITS = /^[0-9]+$/u;
+var LETTER = /^[a-z]$/u;
+function rawPath(url) {
+  const marker = url.indexOf("://");
+  if (marker >= 0)
+    return schemePath(url, marker);
+  return scpPath(url);
+}
+function schemePath(url, marker) {
+  const scheme = url.slice(0, marker);
+  if (!SCHEMES.has(scheme))
+    return null;
+  const rest = url.slice(marker + 3);
+  const slash = rest.indexOf("/");
+  if (slash < 0)
+    return null;
+  const authority = rest.slice(0, slash);
+  if (!authorityOk(authority))
+    return null;
+  return rest.slice(slash + 1);
+}
+function authorityOk(authority) {
+  if (authority.length === 0 || hasWhitespace(authority))
+    return false;
+  const at = authority.lastIndexOf("@");
+  const hostPort = at >= 0 ? authority.slice(at + 1) : authority;
+  return hostPortOk(hostPort);
+}
+function hostPortOk(hostPort) {
+  if (hostPort.length === 0 || hasWhitespace(hostPort))
+    return false;
+  if (hostPort.startsWith("["))
+    return ipv6Ok(hostPort);
+  const colon = hostPort.indexOf(":");
+  if (colon < 0)
+    return true;
+  if (hostPort.indexOf(":", colon + 1) >= 0)
+    return false;
+  const host = hostPort.slice(0, colon);
+  const port = hostPort.slice(colon + 1);
+  return host.length > 0 && DIGITS.test(port);
+}
+function ipv6Ok(hostPort) {
+  const end3 = hostPort.indexOf("]");
+  if (end3 <= 1)
+    return false;
+  const host = hostPort.slice(1, end3);
+  if (host.includes("["))
+    return false;
+  const after = hostPort.slice(end3 + 1);
+  if (after.length === 0)
+    return true;
+  if (!after.startsWith(":"))
+    return false;
+  return DIGITS.test(after.slice(1));
+}
+function scpPath(url) {
+  const colon = url.indexOf(":");
+  if (colon <= 0)
+    return null;
+  const host = url.slice(0, colon);
+  if (host.includes("/") || hasWhitespace(host) || LETTER.test(host))
+    return null;
+  return url.slice(colon + 1);
+}
+
+// src/identity/remote-key.ts
+function repoKeyFromUrl(url) {
+  const prepared = prepareRemote(url);
+  if (prepared === null)
+    return null;
+  const path = rawPath(prepared);
+  if (path === null)
+    return null;
+  return keyFromRawPath(path);
+}
+
+// src/identity/cwd-remote.ts
+var BASE_LINE = /^remote\.([^.]+)\.gh-resolved[ \t]+base$/u;
+var FALLBACKS = ["origin", "upstream"];
+function resolveCwdProjectKey(cwd, runner) {
+  return exports_Effect.gen(function* () {
+    const config = yield* runner.run(cwd, GH_RESOLVED_ARGS);
+    const bases = config !== null && config.exitCode === 0 ? baseNames(config.stdout) : [];
+    for (const name of wanted(bases)) {
+      const url = yield* remoteUrl(cwd, runner, name);
+      if (url === null)
+        continue;
+      const key5 = repoKeyFromUrl(url);
+      if (key5 !== null)
+        return key5;
+    }
+    return null;
+  });
+}
+function baseNames(stdout) {
+  const names = [];
+  for (const raw of stdout.split(`
+`)) {
+    const line = raw.endsWith("\r") ? raw.slice(0, -1) : raw;
+    const name = BASE_LINE.exec(line)?.[1];
+    if (name !== undefined && remoteUrlArgs(name) !== null)
+      names.push(name);
+  }
+  return names;
+}
+function wanted(bases) {
+  const names = [...bases].sort();
+  for (const name of FALLBACKS) {
+    if (!names.includes(name))
+      names.push(name);
+  }
+  return names;
+}
+function remoteUrl(cwd, runner, name) {
+  return exports_Effect.gen(function* () {
+    const args2 = remoteUrlArgs(name);
+    if (args2 === null)
+      return null;
+    const result4 = yield* runner.run(cwd, args2);
+    if (result4 === null || result4.exitCode !== 0)
+      return null;
+    const url = trimAscii(result4.stdout);
+    return url.length === 0 ? null : url;
+  });
+}
+
+// src/identity/project-key.ts
+var PROJECT_KEY = /^(?!\.{1,2}\/)(?!.*\/\.{1,2}$)[a-z0-9._-]+\/[a-z0-9._-]+$/u;
+function isProjectKey(value3) {
+  return PROJECT_KEY.test(value3);
+}
+function projectKey(owner, repo) {
+  const ownerKey = repoKey(owner);
+  const repoSegment = repoKey(repo);
+  if (ownerKey.length === 0 || repoSegment.length === 0)
+    return "";
+  return `${ownerKey}/${repoSegment}`;
+}
+function flatKey(owner, repo) {
+  return flatKeyFromProject(projectKey(owner, repo));
+}
+function flatKeyFromProject(key5) {
+  const parts2 = parseProjectKey(key5);
+  if (parts2 === null)
+    return "";
+  return `${parts2.owner}--${parts2.repo}`;
+}
+function parseProjectKey(key5) {
+  if (!isProjectKey(key5))
+    return null;
+  const slash = key5.indexOf("/");
+  return { owner: key5.slice(0, slash), repo: key5.slice(slash + 1) };
+}
+function sameProject(leftOwner, leftRepo, rightOwner, rightRepo) {
+  const left = projectKey(leftOwner, leftRepo);
+  const right = projectKey(rightOwner, rightRepo);
+  return left.length > 0 && left === right;
 }
 
 // src/errors/exit-code-for.ts
@@ -38122,35 +38568,325 @@ ${lines.join(`
 class VaultWriteError extends exports_Data.TaggedError("VaultWriteError") {
 }
 
-// src/identity/repo-key.ts
-var KEY_PATTERN = /^[a-z0-9._-]+$/u;
-function repoKey(name) {
-  const key5 = name.trim().toLowerCase();
-  if (key5 === "." || key5 === ".." || !KEY_PATTERN.test(key5))
-    return "";
-  return key5;
+// src/identity/ignored.ts
+var IGNORED_DIRS2 = new Set([
+  "node_modules",
+  "vendor",
+  ".git",
+  "dist",
+  "build",
+  "target",
+  ".venv",
+  "__pycache__"
+]);
+function pathIgnored(rel) {
+  return rel.split("/").some((part) => IGNORED_DIRS2.has(part));
 }
 
+// src/identity/repo-path.ts
+function normalizeRepoPath(input) {
+  const rest = stripDecorations(input.replaceAll("\\", "/").trim());
+  if (rest === "." || rest === "")
+    return "";
+  const parts2 = rest.split("/");
+  if (parts2.some((part) => part === "" || part === "." || part === ".."))
+    return null;
+  return parts2.join("/");
+}
+function stripDecorations(input) {
+  let rest = input;
+  let previous = "";
+  while (rest !== previous) {
+    previous = rest;
+    rest = stripOnce(rest);
+  }
+  return rest;
+}
+function stripOnce(path) {
+  if (path.startsWith("./"))
+    return path.slice(2);
+  if (path.startsWith("/"))
+    return path.slice(1);
+  if (path.length > 1 && path.endsWith("/"))
+    return path.slice(0, -1);
+  return path;
+}
+
+// src/identity/classify-path.ts
+var NONE = { marker: false, manifestDir: null };
+function classifyPath(raw, lists) {
+  const rel = normalizeRepoPath(raw);
+  if (rel === null || rel === "" || pathIgnored(rel))
+    return NONE;
+  const slash = rel.lastIndexOf("/");
+  const dir = slash < 0 ? "" : rel.slice(0, slash);
+  const base = slash < 0 ? rel : rel.slice(slash + 1);
+  return {
+    marker: dir === "" && lists.markers.has(base),
+    manifestDir: lists.manifests.has(base) ? dir : null
+  };
+}
+
+// src/identity/shared-dir.ts
+var PARENT_STEPS = 4;
+function findSharedDir(fs, path) {
+  return exports_Effect.gen(function* () {
+    const moduleDir = yield* moduleDirectory(path);
+    if (moduleDir === "")
+      return;
+    for (const dir of candidateDirs(path, moduleDir)) {
+      if (yield* bothPresent(fs, path, dir))
+        return dir;
+    }
+    return;
+  });
+}
+function moduleDirectory(path) {
+  return path.fromFileUrl(new URL(import.meta.url)).pipe(exports_Effect.map((file) => path.dirname(file)), exports_Effect.catch(() => exports_Effect.succeed("")));
+}
+function candidateDirs(path, moduleDir) {
+  const found = [path.join(moduleDir, "..", SHARED_DIR)];
+  let dir = moduleDir;
+  for (let step2 = 0;step2 < PARENT_STEPS; step2++) {
+    found.push(path.join(dir, "plugin", SHARED_DIR));
+    dir = path.dirname(dir);
+  }
+  return found;
+}
+function bothPresent(fs, path, dir) {
+  return exports_Effect.gen(function* () {
+    const markers = yield* exists2(fs, path.join(dir, MARKERS_FILE));
+    if (!markers)
+      return false;
+    return yield* exists2(fs, path.join(dir, MANIFESTS_FILE));
+  });
+}
+function exists2(fs, file) {
+  return fs.exists(file).pipe(exports_Effect.catch(() => exports_Effect.succeed(false)));
+}
+
+// src/identity/lists.ts
+class IdentityListsService extends exports_Context.Service()("harvest/IdentityLists") {
+}
+function listsReady(lists) {
+  return lists.markers.size > 0 || lists.manifests.size > 0;
+}
+function parseNameList(text) {
+  const names = new Set;
+  for (const raw of text.split(/\r?\n/u)) {
+    const line = raw.trim();
+    if (line === "" || line.startsWith("#"))
+      continue;
+    names.add(line);
+  }
+  return names;
+}
+function loadIdentityListsFrom(dir) {
+  return exports_Effect.gen(function* () {
+    const fs = yield* exports_FileSystem.FileSystem;
+    const path = yield* exports_Path.Path;
+    const markers = yield* readText(fs, path.join(dir, MARKERS_FILE));
+    const manifests = yield* readText(fs, path.join(dir, MANIFESTS_FILE));
+    if (markers === undefined || manifests === undefined)
+      return yield* missingLists();
+    return { markers: parseNameList(markers), manifests: parseNameList(manifests) };
+  });
+}
+var loadIdentityLists = exports_Effect.gen(function* () {
+  const fs = yield* exports_FileSystem.FileSystem;
+  const path = yield* exports_Path.Path;
+  const dir = yield* findSharedDir(fs, path);
+  if (dir === undefined)
+    return yield* missingLists();
+  return yield* loadIdentityListsFrom(dir);
+});
+var IdentityListsLive = exports_Layer.effect(IdentityListsService, loadIdentityLists);
+function missingLists() {
+  return exports_Effect.gen(function* () {
+    const logger = yield* VaultLogger;
+    yield* logger.log(LISTS_MISSING);
+    return emptyLists();
+  });
+}
+function emptyLists() {
+  return { markers: new Set, manifests: new Set };
+}
+function readText(fs, file) {
+  return fs.readFileString(file).pipe(exports_Effect.catch(() => exports_Effect.succeed(undefined)));
+}
+
+// src/identity/root-signals.ts
+function workspaceRoot(readRootFile) {
+  const pkg = readRootFile(PACKAGE_JSON);
+  if (pkg !== undefined && hasWorkspacesKey(pkg))
+    return true;
+  const cargo = readRootFile(CARGO_TOML);
+  return cargo !== undefined && cargoHasWorkspace(cargo);
+}
+function hasWorkspacesKey(text) {
+  let value3;
+  try {
+    value3 = JSON.parse(text);
+  } catch {
+    return false;
+  }
+  if (!isRecord(value3) || !Object.hasOwn(value3, WORKSPACES_KEY))
+    return false;
+  const workspaces = value3[WORKSPACES_KEY];
+  if (nonEmptyArray(workspaces))
+    return true;
+  if (!isRecord(workspaces))
+    return false;
+  return nonEmptyArray(workspaces["packages"]);
+}
+function nonEmptyArray(value3) {
+  return Array.isArray(value3) && value3.length > 0;
+}
+function isRecord(value3) {
+  return typeof value3 === "object" && value3 !== null && !Array.isArray(value3);
+}
+function cargoHasWorkspace(text) {
+  return text.split(/\r?\n/u).some((line) => line.replace(/[ \t]+$/u, "") === CARGO_WORKSPACE_LINE);
+}
+
+// src/identity/layout-from-paths.ts
+function layoutFromPaths(paths, readRootFile, lists) {
+  const manifestDirs = new Set;
+  if (!listsReady(lists))
+    return { monorepo: false, manifestDirs };
+  let marker = false;
+  for (const raw of paths) {
+    const found = classifyPath(raw, lists);
+    if (found.marker)
+      marker = true;
+    if (found.manifestDir !== null)
+      manifestDirs.add(found.manifestDir);
+  }
+  return { monorepo: marker || workspaceRoot(readRootFile), manifestDirs };
+}
+
+// src/identity/disk.ts
+function layoutForFiles(root, files, lists) {
+  return exports_Effect.gen(function* () {
+    const fs = yield* exports_FileSystem.FileSystem;
+    const path = yield* exports_Path.Path;
+    const found = yield* manifestPaths(fs, path, root, files, lists);
+    const packageJson = yield* readRegular(fs, path.join(root, PACKAGE_JSON));
+    const cargo = yield* readRegular(fs, path.join(root, CARGO_TOML));
+    return layoutFromPaths(found, (name) => rootText2(name, packageJson, cargo), lists);
+  });
+}
+function manifestPaths(fs, path, root, files, lists) {
+  return exports_Effect.gen(function* () {
+    const found = [];
+    for (const dir of ancestorDirs(files))
+      yield* addDir(fs, path, root, dir, lists, found);
+    return found;
+  });
+}
+function addDir(fs, path, root, dir, lists, found) {
+  return exports_Effect.gen(function* () {
+    for (const name of lists.manifests) {
+      const rel = dir.length === 0 ? name : `${dir}/${name}`;
+      if (yield* isRegular(fs, path.join(root, rel)))
+        found.push(rel);
+    }
+    if (dir !== "")
+      return;
+    for (const name of lists.markers) {
+      if (yield* isRegular(fs, path.join(root, name)))
+        found.push(name);
+    }
+  });
+}
+function ancestorDirs(files) {
+  const dirs = new Set([""]);
+  for (const file of files)
+    addAncestors(dirs, file);
+  return [...dirs];
+}
+function addAncestors(dirs, file) {
+  const rel = normalizeRepoPath(file);
+  if (rel === null || rel === "")
+    return;
+  let dir = "";
+  for (const part of rel.split("/").slice(0, -1)) {
+    dir = dir.length === 0 ? part : `${dir}/${part}`;
+    dirs.add(dir);
+  }
+}
+function rootText2(name, packageJson, cargo) {
+  if (name === PACKAGE_JSON)
+    return packageJson;
+  if (name === CARGO_TOML)
+    return cargo;
+  return;
+}
+function readRegular(fs, file) {
+  return exports_Effect.gen(function* () {
+    if (!(yield* isRegular(fs, file)))
+      return;
+    return yield* fs.readFileString(file).pipe(exports_Effect.catch(() => exports_Effect.succeed(undefined)));
+  });
+}
+function isRegular(fs, file) {
+  return fs.lstat(file).pipe(exports_Effect.match({
+    onFailure: () => false,
+    onSuccess: (info) => info.type === "File"
+  }));
+}
+// src/identity/scope.ts
+function scopeOf(layout, path) {
+  return scopeOfFile(layout, path);
+}
+function scopeOfFile(layout, path) {
+  const rel = normalizeRepoPath(path);
+  if (rel === null || rel === "")
+    return "";
+  const slash = rel.lastIndexOf("/");
+  if (slash < 0)
+    return "";
+  return scopeOfDir(layout, rel.slice(0, slash));
+}
+function scopeOfDir(layout, path) {
+  if (!layout.monorepo)
+    return "";
+  const rel = normalizeRepoPath(path);
+  if (rel === null || rel === "")
+    return "";
+  return walk3(layout, rel.split("/"));
+}
+function walk3(layout, parts2) {
+  let acc = "";
+  let found = "";
+  for (const part of parts2) {
+    if (IGNORED_DIRS2.has(part))
+      return found;
+    acc = acc === "" ? part : `${acc}/${part}`;
+    if (found === "" && layout.manifestDirs.has(acc))
+      found = acc;
+  }
+  return found;
+}
 // src/vault/note-path.ts
-function vaultRepo(repo) {
-  return repoKey(repo);
+function noteRelativePath(owner, repo, number3) {
+  const ownerKey = repoKey(owner);
+  const name = flatKey(owner, repo);
+  return `20-Projects/${ownerKey}/${repoKey(repo)}/reviews/${name}-pr-${number3}.md`;
 }
-function noteRelativePath(repo, number3) {
-  const name = vaultRepo(repo);
-  return `20-Projects/${name}/reviews/${name}-pr-${number3}.md`;
+function briefRelativePath(owner, repo, number3) {
+  const ownerKey = repoKey(owner);
+  const name = flatKey(owner, repo);
+  return `20-Projects/${ownerKey}/${repoKey(repo)}/reviews/${name}-pr-${number3}-brief.md`;
 }
-function briefRelativePath(repo, number3) {
-  const name = vaultRepo(repo);
-  return `20-Projects/${name}/reviews/${name}-pr-${number3}-brief.md`;
+function lensRelativePath(owner, repo) {
+  return `20-Projects/${repoKey(owner)}/${repoKey(repo)}/review-lens.md`;
 }
-function lensRelativePath(repo) {
-  return `20-Projects/${vaultRepo(repo)}/review-lens.md`;
+function harvestJsonName(owner, repo, number3) {
+  return `${repoKey(owner)}/${repoKey(repo)}-${number3}.json`;
 }
-function harvestJsonName(repo, number3) {
-  return `${vaultRepo(repo)}-${number3}.json`;
-}
-function briefStateName(repo, number3, rest) {
-  return `${vaultRepo(repo)}-${number3}-${rest}`;
+function briefStateName(owner, repo, number3, rest) {
+  return `${repoKey(owner)}/${repoKey(repo)}-${number3}-${rest}`;
 }
 
 // src/post/read-brief.ts
@@ -38161,14 +38897,14 @@ function readBrief(fs, path, vaultDir, pr, logger) {
   const file = briefFile(path, vaultDir, pr);
   return exports_Effect.gen(function* () {
     yield* logger.log(`read brief ${file}`);
-    const exists2 = yield* fs.exists(file).pipe(exports_Effect.mapError((error) => ioError(error, file)));
-    if (!exists2)
+    const exists3 = yield* fs.exists(file).pipe(exports_Effect.mapError((error) => ioError(error, file)));
+    if (!exists3)
       return yield* new BadArgumentsError({ message: NO_REVIEW_SECTION });
     return yield* fs.readFileString(file).pipe(exports_Effect.mapError((error) => ioError(error, file)));
   });
 }
 function briefFile(path, vaultDir, pr) {
-  return path.join(vaultDir, ...briefRelativePath(pr.repo, pr.number).split("/"));
+  return path.join(vaultDir, ...briefRelativePath(pr.owner, pr.repo, pr.number).split("/"));
 }
 function ioError(error, file) {
   return new VaultWriteError({ message: error.message, path: file });
@@ -38431,18 +39167,18 @@ function ciState(value3) {
     return "PENDING";
   return "NONE";
 }
-function isRecord(value3) {
+function isRecord2(value3) {
   return typeof value3 === "object" && value3 !== null && !Array.isArray(value3);
 }
 function failingNames(rollup) {
-  if (!isRecord(rollup) || !isRecord(rollup["contexts"]))
+  if (!isRecord2(rollup) || !isRecord2(rollup["contexts"]))
     return [];
   const nodes = rollup["contexts"]["nodes"];
   if (!Array.isArray(nodes))
     return [];
   const names = [];
   for (const node of nodes) {
-    if (!isRecord(node))
+    if (!isRecord2(node))
       continue;
     const conclusion = typeof node["conclusion"] === "string" ? node["conclusion"] : "";
     const state = typeof node["state"] === "string" ? node["state"] : "";
@@ -38454,7 +39190,7 @@ function failingNames(rollup) {
   return names;
 }
 function rollupState(rollup) {
-  if (!isRecord(rollup) || typeof rollup["state"] !== "string")
+  if (!isRecord2(rollup) || typeof rollup["state"] !== "string")
     return "NONE";
   return ciState(rollup["state"]);
 }
@@ -38859,104 +39595,6 @@ var GithubClientLive = exports_Layer.effect(GithubClient, exports_Effect.gen(fun
   };
 }));
 
-// src/identity/constants.ts
-var MARKERS_FILE = "workspace-markers.txt";
-var MANIFESTS_FILE = "project-manifests.txt";
-var SHARED_DIR = "shared";
-var PACKAGE_JSON = "package.json";
-var CARGO_TOML = "Cargo.toml";
-var WORKSPACES_KEY = "workspaces";
-var CARGO_WORKSPACE_LINE = "[workspace]";
-var LISTS_MISSING = "ERROR shared list missing";
-
-// src/identity/shared-dir.ts
-var PARENT_STEPS = 4;
-function findSharedDir(fs, path) {
-  return exports_Effect.gen(function* () {
-    const moduleDir = yield* moduleDirectory(path);
-    if (moduleDir === "")
-      return;
-    for (const dir of candidateDirs(path, moduleDir)) {
-      if (yield* bothPresent(fs, path, dir))
-        return dir;
-    }
-    return;
-  });
-}
-function moduleDirectory(path) {
-  return path.fromFileUrl(new URL(import.meta.url)).pipe(exports_Effect.map((file) => path.dirname(file)), exports_Effect.catch(() => exports_Effect.succeed("")));
-}
-function candidateDirs(path, moduleDir) {
-  const found = [path.join(moduleDir, "..", SHARED_DIR)];
-  let dir = moduleDir;
-  for (let step2 = 0;step2 < PARENT_STEPS; step2++) {
-    found.push(path.join(dir, "plugin", SHARED_DIR));
-    dir = path.dirname(dir);
-  }
-  return found;
-}
-function bothPresent(fs, path, dir) {
-  return exports_Effect.gen(function* () {
-    const markers = yield* exists2(fs, path.join(dir, MARKERS_FILE));
-    if (!markers)
-      return false;
-    return yield* exists2(fs, path.join(dir, MANIFESTS_FILE));
-  });
-}
-function exists2(fs, file) {
-  return fs.exists(file).pipe(exports_Effect.catch(() => exports_Effect.succeed(false)));
-}
-
-// src/identity/lists.ts
-class IdentityListsService extends exports_Context.Service()("harvest/IdentityLists") {
-}
-function listsReady(lists) {
-  return lists.markers.size > 0 || lists.manifests.size > 0;
-}
-function parseNameList(text) {
-  const names = new Set;
-  for (const raw of text.split(/\r?\n/u)) {
-    const line = raw.trim();
-    if (line === "" || line.startsWith("#"))
-      continue;
-    names.add(line);
-  }
-  return names;
-}
-function loadIdentityListsFrom(dir) {
-  return exports_Effect.gen(function* () {
-    const fs = yield* exports_FileSystem.FileSystem;
-    const path = yield* exports_Path.Path;
-    const markers = yield* readText(fs, path.join(dir, MARKERS_FILE));
-    const manifests = yield* readText(fs, path.join(dir, MANIFESTS_FILE));
-    if (markers === undefined || manifests === undefined)
-      return yield* missingLists();
-    return { markers: parseNameList(markers), manifests: parseNameList(manifests) };
-  });
-}
-var loadIdentityLists = exports_Effect.gen(function* () {
-  const fs = yield* exports_FileSystem.FileSystem;
-  const path = yield* exports_Path.Path;
-  const dir = yield* findSharedDir(fs, path);
-  if (dir === undefined)
-    return yield* missingLists();
-  return yield* loadIdentityListsFrom(dir);
-});
-var IdentityListsLive = exports_Layer.effect(IdentityListsService, loadIdentityLists);
-function missingLists() {
-  return exports_Effect.gen(function* () {
-    const logger = yield* VaultLogger;
-    yield* logger.log(LISTS_MISSING);
-    return emptyLists();
-  });
-}
-function emptyLists() {
-  return { markers: new Set, manifests: new Set };
-}
-function readText(fs, file) {
-  return fs.readFileString(file).pipe(exports_Effect.catch(() => exports_Effect.succeed(undefined)));
-}
-
 // src/lens/constants.ts
 var HALF_LIFE_DAYS = 365;
 var WEAKENED_DELETE_AFTER_DAYS = 180;
@@ -39007,6 +39645,7 @@ var OUT_MAX_BYTES = 1048576;
 var ALONE_AFTER_ATTEMPTS = 2;
 var ATTEMPTS_FILE = "attempts.json";
 var SAFE_REPO_PATTERN = /^(?!\.{1,2}$)[A-Za-z0-9._-]+$/u;
+var SAFE_PROJECT_PATTERN = /^(?!\.{1,2}\/)(?!.*\/\.{1,2}$)[a-z0-9._-]+\/[a-z0-9._-]+$/u;
 
 // src/lens/errors.ts
 class LensInvalidInput extends exports_Schema.TaggedError()("LensInvalidInput", {
@@ -39128,33 +39767,94 @@ var readJsonOptional = (file) => exports_Effect.gen(function* () {
 });
 
 // src/lens/paths.ts
+import path2 from "node:path";
+
+// src/fs/real-owner.ts
 import path from "node:path";
-var lensDir = (stateDir) => path.resolve(stateDir, STATE_LENS_DIR);
-var pendingPath = (stateDir) => path.join(lensDir(stateDir), PENDING_FILE);
-var attemptsPath = (stateDir) => path.join(lensDir(stateDir), ATTEMPTS_FILE);
+function isOwnerDir(name) {
+  return name.length > 0 && repoKey(name) === name;
+}
+function isRealDirectory(dir) {
+  return exports_Effect.gen(function* () {
+    const fs = yield* exports_FileSystem.FileSystem;
+    return yield* lstatDirectory(fs, dir);
+  });
+}
+function realOwnerNames(dir) {
+  return exports_Effect.gen(function* () {
+    const fs = yield* exports_FileSystem.FileSystem;
+    const entries3 = yield* fs.readDirectoryEntries(dir).pipe(exports_Effect.match({
+      onFailure: () => [],
+      onSuccess: (value3) => value3
+    }));
+    const names = [];
+    for (const entry of entries3) {
+      if (yield* ownerEntry(fs, dir, entry))
+        names.push(entry.name);
+    }
+    return names;
+  });
+}
+function ownerEntry(fs, dir, entry) {
+  if (!isOwnerDir(entry.name) || entry.type === "SymbolicLink")
+    return exports_Effect.succeed(false);
+  if (entry.type === "Directory")
+    return exports_Effect.succeed(true);
+  if (entry.type !== "Unknown")
+    return exports_Effect.succeed(false);
+  return lstatDirectory(fs, path.join(dir, entry.name));
+}
+function lstatDirectory(fs, file) {
+  return fs.lstat(file).pipe(exports_Effect.match({
+    onFailure: () => false,
+    onSuccess: (info) => info.type === "Directory"
+  }));
+}
+
+// src/lens/paths.ts
+var segments = (project) => parseProjectKey(project) ?? { owner: "", repo: "" };
+var lensDir = (stateDir) => path2.resolve(stateDir, STATE_LENS_DIR);
+var pendingPath = (stateDir) => path2.join(lensDir(stateDir), PENDING_FILE);
+var attemptsPath = (stateDir) => path2.join(lensDir(stateDir), ATTEMPTS_FILE);
 var isBatchFileName = (name) => name.endsWith(BATCH_IN_SUFFIX) || name.endsWith(BATCH_OUT_SUFFIX);
-var harvestFile = (stateDir, repo, pr) => path.resolve(stateDir, HARVEST_DIR, harvestJsonName(repo, pr));
-var briefFile2 = (vaultDir, repo, pr) => path.resolve(vaultDir, ...briefRelativePath(repo, pr).split("/"));
-var lensJsonFile = (vaultDir, repo) => path.resolve(vaultDir, PROJECTS_DIR, repoKey(repo), LENS_JSON_NAME);
-var lensMdFile = (vaultDir, repo) => path.resolve(vaultDir, ...lensRelativePath(repo).split("/"));
-var batchInFile = (stateDir, repo, index2) => path.join(lensDir(stateDir), `${repoKey(repo)}-${index2}${BATCH_IN_SUFFIX}`);
+var harvestFile = (stateDir, project, pr) => {
+  const parts2 = segments(project);
+  return path2.resolve(stateDir, HARVEST_DIR, parts2.owner, `${parts2.repo}-${pr}.json`);
+};
+var briefFile2 = (vaultDir, project, pr) => {
+  const parts2 = segments(project);
+  return path2.resolve(vaultDir, ...briefRelativePath(parts2.owner, parts2.repo, pr).split("/"));
+};
+var lensJsonFile = (vaultDir, project) => {
+  const parts2 = segments(project);
+  return path2.resolve(vaultDir, PROJECTS_DIR, parts2.owner, parts2.repo, LENS_JSON_NAME);
+};
+var lensMdFile = (vaultDir, project) => {
+  const parts2 = segments(project);
+  return path2.resolve(vaultDir, ...lensRelativePath(parts2.owner, parts2.repo).split("/"));
+};
+var batchInFile = (stateDir, project, index2) => {
+  const parts2 = segments(project);
+  return path2.join(lensDir(stateDir), parts2.owner, `${parts2.repo}-${index2}${BATCH_IN_SUFFIX}`);
+};
 var batchOutFile = (inFile) => inFile.endsWith(BATCH_IN_SUFFIX) ? `${inFile.slice(0, -BATCH_IN_SUFFIX.length)}${BATCH_OUT_SUFFIX}` : undefined;
 
 // src/lens/pr-ref.ts
-var PR_LINE = /^([^/\s]+)\/([A-Za-z0-9._-]+)#([1-9]\d*)$/u;
+var PR_LINE = /^([A-Za-z0-9._-]+)\/([A-Za-z0-9._-]+)#([1-9]\d*)$/u;
+var projectOf = (ref) => `${ref.owner}/${ref.repo}`;
 var parsePrLine = (raw) => {
   const match10 = PR_LINE.exec(raw.trim());
   const owner = match10?.[1];
   const repo = match10?.[2];
   const digits = match10?.[3];
-  if (owner === undefined || repo === undefined || digits === undefined) {
+  if (owner === undefined || repo === undefined || digits === undefined)
     return;
-  }
   const number3 = Number(digits);
-  if (!Number.isSafeInteger(number3) || !SAFE_REPO_PATTERN.test(repo)) {
+  const ownerKey = repoKey(owner);
+  const repoSegment = repoKey(repo);
+  if (!Number.isSafeInteger(number3) || ownerKey.length === 0 || repoSegment.length === 0)
     return;
-  }
-  return { owner, repo, number: number3, line: `${owner}/${repo}#${number3}` };
+  return { owner: ownerKey, repo: repoSegment, number: number3, line: `${ownerKey}/${repoSegment}#${number3}` };
 };
 var splitPrLines = (text) => {
   const refs = [];
@@ -39162,33 +39862,29 @@ var splitPrLines = (text) => {
   for (const raw of text.split(`
 `)) {
     const stripped = raw.endsWith("\r") ? raw.slice(0, -1) : raw;
-    if (stripped.trim() === "") {
+    if (stripped.trim() === "")
       continue;
-    }
     const parsed = parsePrLine(stripped);
-    if (parsed === undefined) {
+    if (parsed === undefined)
       bad2.push(stripped);
-    } else {
+    else
       refs.push(parsed);
-    }
   }
   return { refs, bad: bad2 };
 };
 var parsePrFile = (text) => {
   const split2 = splitPrLines(text);
   const line = split2.bad[0];
-  if (line !== undefined) {
+  if (line !== undefined)
     return { _tag: "Bad", line };
-  }
   return { _tag: "Ok", refs: split2.refs };
 };
 var dedupeRefs = (refs) => {
   const seen2 = new Set;
   const out = [];
   for (const ref of refs) {
-    if (seen2.has(ref.line)) {
+    if (seen2.has(ref.line))
       continue;
-    }
     seen2.add(ref.line);
     out.push(ref);
   }
@@ -39240,13 +39936,13 @@ var hashPrepared = (entry) => sha2562(canonicalJson(entry));
 
 // src/lens/io/atomic-write.ts
 import { randomBytes as randomBytes2 } from "node:crypto";
-import path2 from "node:path";
+import path3 from "node:path";
 var atomicWrite = (destination, contents) => exports_Effect.gen(function* () {
   const fs = yield* exports_FileSystem.FileSystem;
-  const directory = path2.dirname(destination);
+  const directory = path3.dirname(destination);
   yield* logEvent(`write ${destination}`);
   yield* run4(directory, fs.makeDirectory(directory, { recursive: true }));
-  const temporary = path2.join(directory, hiddenTemp(destination));
+  const temporary = path3.join(directory, hiddenTemp(destination));
   yield* run4(temporary, fs.writeFileString(temporary, contents));
   yield* renameOver(fs, temporary, destination);
 });
@@ -39259,16 +39955,7 @@ var run4 = (file, effect2) => exports_Effect.matchEffect(effect2, {
   onFailure: (error) => logError2(`${file}: ${error.message}`).pipe(exports_Effect.andThen(exports_Effect.fail(writeError(error.message, file)))),
   onSuccess: (value3) => exports_Effect.succeed(value3)
 });
-var hiddenTemp = (destination) => `.${path2.basename(destination)}.${process.pid}.${randomBytes2(TEMP_SUFFIX_BYTES).toString("hex")}.tmp`;
-var removeIfPresent = (file) => exports_Effect.gen(function* () {
-  const fs = yield* exports_FileSystem.FileSystem;
-  const exists3 = yield* run4(file, fs.exists(file));
-  if (!exists3) {
-    return;
-  }
-  yield* logEvent(`remove ${file}`);
-  yield* run4(file, fs.remove(file));
-});
+var hiddenTemp = (destination) => `.${path3.basename(destination)}.${process.pid}.${randomBytes2(TEMP_SUFFIX_BYTES).toString("hex")}.tmp`;
 
 // src/lens/io/decode.ts
 var strict = { onExcessProperty: "error" };
@@ -39283,7 +39970,7 @@ var AttemptEntry = exports_Schema.Struct({
 var AttemptsFile = exports_Schema.Record(exports_Schema.String, AttemptEntry);
 
 // src/lens/attempts.ts
-var attemptKey = (repo, pr) => `${repo}#${pr}`;
+var attemptKey = (project, pr) => `${project}#${pr}`;
 var readAttempts = (stateDir) => exports_Effect.gen(function* () {
   const file = attemptsPath(stateDir);
   const text = yield* readOptional(file);
@@ -39355,14 +40042,14 @@ var gateAttempts = (input, prepared) => exports_Effect.gen(function* () {
       continue;
     }
     if (count >= ALONE_AFTER_ATTEMPTS) {
-      alone.add(attemptKey(item.ref.repo, item.ref.number));
+      alone.add(attemptKey(projectOf(item.ref), item.ref.number));
     }
     kept.push(item);
   }
   return { kept, alone };
 });
 var attemptCount = (attempts, item) => {
-  const entry = attempts[attemptKey(item.ref.repo, item.ref.number)];
+  const entry = attempts[attemptKey(projectOf(item.ref), item.ref.number)];
   if (entry === undefined || entry.hash !== item.hash) {
     return 0;
   }
@@ -39370,13 +40057,59 @@ var attemptCount = (attempts, item) => {
 };
 
 // src/lens/prepare/leftovers.ts
-import path3 from "node:path";
+import path6 from "node:path";
+
+// src/fs/path-inside.ts
+import path4 from "node:path";
+function isPathInside(root, candidate) {
+  if (!path4.isAbsolute(candidate) || candidate.includes("\x00") || candidate.includes(`
+`))
+    return false;
+  const base = path4.resolve(root);
+  const target = path4.resolve(candidate);
+  const relative = path4.relative(base, target);
+  if (relative === "")
+    return true;
+  return relative !== ".." && !relative.startsWith(`..${path4.sep}`) && !path4.isAbsolute(relative);
+}
+
+// src/fs/remove-inside.ts
+import path5 from "node:path";
+function removeInside(root, file) {
+  return exports_Effect.gen(function* () {
+    const fs = yield* exports_FileSystem.FileSystem;
+    const info = yield* lstatOrMissing(fs, file);
+    if (info === undefined)
+      return false;
+    if (!(yield* targetInside(fs, root, file, info.type === "SymbolicLink")))
+      return false;
+    yield* fs.remove(file).pipe(exports_Effect.catch((error) => missing2(error) ? exports_Effect.void : exports_Effect.fail(error)));
+    return true;
+  });
+}
+function lstatOrMissing(fs, file) {
+  return fs.lstat(file).pipe(exports_Effect.catch((error) => missing2(error) ? exports_Effect.succeed(undefined) : exports_Effect.fail(error)));
+}
+function targetInside(fs, root, file, danglingAllowed) {
+  return exports_Effect.gen(function* () {
+    const rootReal = yield* fs.realPath(root).pipe(exports_Effect.option);
+    const real = yield* fs.realPath(file).pipe(exports_Effect.option);
+    if (real._tag === "Some") {
+      return rootReal._tag === "Some" && isPathInside(rootReal.value, real.value);
+    }
+    return danglingAllowed && isPathInside(path5.resolve(root), path5.resolve(file));
+  });
+}
+function missing2(error) {
+  return error.reason._tag === "NotFound";
+}
 
 // src/lens/model/ids.ts
 var singleLine = exports_Schema.makeFilter((input) => input.includes(`
 `) || input.includes("\r") ? "must be one line" : undefined);
 var IsoDate = exports_Schema.String.check(exports_Schema.isPattern(/^\d{4}-\d{2}-\d{2}$/u)).check(exports_Schema.makeFilter((input) => utcMidnight(input) === undefined ? "not a calendar date" : undefined));
 var SafeRepo = exports_Schema.String.check(exports_Schema.isPattern(SAFE_REPO_PATTERN));
+var SafeProject = exports_Schema.String.check(exports_Schema.isPattern(SAFE_PROJECT_PATTERN));
 var ClassifierStatement = exports_Schema.String.check(exports_Schema.isTrimmed()).check(exports_Schema.isNonEmpty()).check(exports_Schema.isMaxLength(STATEMENT_MAX_CHARS)).check(singleLine);
 var ClassifierKey = exports_Schema.String.check(exports_Schema.isTrimmed()).check(exports_Schema.isNonEmpty()).check(exports_Schema.isMaxLength(NEW_KEY_MAX_CHARS)).check(singleLine);
 var PositiveInt = exports_Schema.Int.check(exports_Schema.isGreaterThanOrEqualTo(1));
@@ -39468,7 +40201,7 @@ var BatchLens = exports_Schema.Struct({
   }))
 });
 var BatchInput = exports_Schema.Struct({
-  repo: SafeRepo,
+  repo: SafeProject,
   lens: BatchLens,
   prs: exports_Schema.Array(BatchPr)
 });
@@ -39509,29 +40242,48 @@ var HarvestedPr = exports_Schema.Struct({
 var storedLine = (line) => line === null || line < 0 ? 0 : line;
 
 // src/lens/prepare/leftovers.ts
-var recoverLeftovers = (stateDir, names, known) => exports_Effect.gen(function* () {
-  const refs = yield* leftoverRefs(stateDir, names, known);
-  yield* deleteLeftovers(lensDir(stateDir), names);
+var recoverLeftovers = (stateDir, known) => exports_Effect.gen(function* () {
+  const dirs = yield* ownerDirs(lensDir(stateDir));
+  const refs = [];
+  for (const directory of dirs) {
+    const names = yield* readNames(directory);
+    for (const name of names) {
+      if (!name.endsWith(BATCH_IN_SUFFIX))
+        continue;
+      const file = path6.join(directory, name);
+      if (!(yield* staysInside(directory, file)))
+        continue;
+      const found = yield* refsIn(stateDir, file, known);
+      for (const ref of found)
+        refs.push(ref);
+    }
+    yield* deleteLeftovers(stateDir, directory, names);
+  }
   return refs;
 });
-var leftoverRefs = (stateDir, names, known) => exports_Effect.gen(function* () {
-  const found = [];
-  for (const name of names) {
-    if (!name.endsWith(BATCH_IN_SUFFIX)) {
-      continue;
-    }
-    const refs = yield* refsIn(stateDir, path3.join(lensDir(stateDir), name), known);
-    for (const ref of refs) {
-      found.push(ref);
-    }
-  }
-  return found;
+var ownerDirs = (directory) => exports_Effect.gen(function* () {
+  if (!(yield* isRealDirectory(directory)))
+    return [];
+  const names = yield* realOwnerNames(directory);
+  return names.map((name) => path6.join(directory, name));
 });
-var deleteLeftovers = (directory, names) => exports_Effect.gen(function* () {
+var staysInside = (directory, file) => exports_Effect.gen(function* () {
+  const fs = yield* exports_FileSystem.FileSystem;
+  const info = yield* fs.lstat(file).pipe(exports_Effect.option);
+  if (info._tag !== "Some" || info.value.type !== "File")
+    return false;
+  const dirReal = yield* fs.realPath(directory).pipe(exports_Effect.option);
+  const fileReal = yield* fs.realPath(file).pipe(exports_Effect.option);
+  return dirReal._tag === "Some" && fileReal._tag === "Some" && isPathInside(dirReal.value, fileReal.value);
+});
+var deleteLeftovers = (stateDir, directory, names) => exports_Effect.gen(function* () {
   for (const name of names) {
-    if (isBatchFileName(name)) {
-      yield* removeIfPresent(path3.join(directory, name));
-    }
+    if (!isBatchFileName(name))
+      continue;
+    const file = path6.join(directory, name);
+    const removed = yield* removeInside(stateDir, file).pipe(exports_Effect.mapError((error) => writeError(error.message, file)));
+    if (removed)
+      yield* logEvent(`remove ${file}`);
   }
 });
 var refsIn = (stateDir, file, known) => exports_Effect.gen(function* () {
@@ -39575,16 +40327,19 @@ var ownersOf = (stateDir, batch, known) => exports_Effect.gen(function* () {
   }
   return refs;
 });
-var ownerOf = (stateDir, repo, pr, known) => exports_Effect.gen(function* () {
-  const match10 = known.find((ref) => ref.repo === repo && ref.number === pr);
-  if (match10 !== undefined) {
-    return match10;
-  }
-  const harvested = yield* readHarvest(harvestFile(stateDir, repo, pr));
-  if (harvested === undefined || harvested.repo !== repo || harvested.number !== pr) {
+var ownerOf = (stateDir, project, pr, known) => exports_Effect.gen(function* () {
+  const parts2 = parseProjectKey(project);
+  if (parts2 === null)
     return;
-  }
-  return { owner: harvested.owner, repo, number: pr, line: `${harvested.owner}/${repo}#${pr}` };
+  const match10 = known.find((ref) => ref.owner === parts2.owner && ref.repo === parts2.repo && ref.number === pr);
+  if (match10 !== undefined)
+    return match10;
+  const harvested = yield* readHarvest(harvestFile(stateDir, project, pr));
+  if (harvested === undefined || harvested.number !== pr)
+    return;
+  if (repoKey(harvested.owner) !== parts2.owner || repoKey(harvested.repo) !== parts2.repo)
+    return;
+  return { owner: parts2.owner, repo: parts2.repo, number: pr, line: `${parts2.owner}/${parts2.repo}#${pr}` };
 });
 var readHarvest = (file) => exports_Effect.gen(function* () {
   const text = yield* readOptional(file);
@@ -39647,7 +40402,7 @@ var NextIds = exports_Schema.Struct({
 });
 var LensDocument = exports_Schema.Struct({
   version: exports_Schema.Literals([LENS_VERSION]),
-  repo: SafeRepo,
+  repo: SafeProject,
   updatedAt: IsoDate,
   rules: exports_Schema.Array(Rule),
   decisions: exports_Schema.Array(Decision),
@@ -39784,18 +40539,18 @@ var finish2 = (comments, skipped, current) => {
 };
 var readPost = (date, line) => {
   const match10 = POST_LINE2.exec(line);
-  const path4 = match10?.[1];
+  const path7 = match10?.[1];
   const digits = match10?.[2];
   const origin = match10?.[3];
   const text = match10?.[4]?.trim();
-  if (path4 === undefined || digits === undefined || origin === undefined || text === undefined || text.length === 0) {
+  if (path7 === undefined || digits === undefined || origin === undefined || text === undefined || text.length === 0) {
     return;
   }
   const lineNumber = postLine(digits);
   if (lineNumber === undefined || !isOrigin(origin)) {
     return;
   }
-  return { date, origin, path: path4, line: lineNumber, text };
+  return { date, origin, path: path7, line: lineNumber, text };
 };
 var postLine = (digits) => {
   if (!POST_LINE_NUMBER.test(digits)) {
@@ -39930,7 +40685,7 @@ var loadOne = (input, ref, document) => exports_Effect.gen(function* () {
   const brief = yield* readBriefs(input.vaultDir, ref);
   const built = buildPrEntry(harvested, brief.briefs, brief.posted);
   if (built._tag === "BadDate") {
-    return yield* invalid5(`bad date ${built.failure.field} (${built.failure.value})`, harvestFile(input.stateDir, ref.repo, ref.number));
+    return yield* invalid5(`bad date ${built.failure.field} (${built.failure.value})`, harvestFile(input.stateDir, projectOf(ref), ref.number));
   }
   const hash2 = hashPrepared(built.entry);
   if (document.processed[String(ref.number)] === hash2) {
@@ -39939,16 +40694,16 @@ var loadOne = (input, ref, document) => exports_Effect.gen(function* () {
   return include2({ ref, entry: built.entry, hash: hash2 });
 });
 var readHarvest2 = (input, ref) => exports_Effect.gen(function* () {
-  const file = harvestFile(input.stateDir, ref.repo, ref.number);
+  const file = harvestFile(input.stateDir, projectOf(ref), ref.number);
   const raw = yield* readJson(file);
   const harvested = yield* decodeLoose(HarvestedPr, raw, file);
-  if (harvested.owner !== ref.owner || harvested.repo !== ref.repo || harvested.number !== ref.number) {
+  if (!sameProject(harvested.owner, harvested.repo, ref.owner, ref.repo) || harvested.number !== ref.number) {
     return yield* invalid5(`harvest file does not match ${ref.line}`, file);
   }
   return harvested;
 });
 var readBriefs = (vaultDir, ref) => exports_Effect.gen(function* () {
-  const file = briefFile2(vaultDir, ref.repo, ref.number);
+  const file = briefFile2(vaultDir, projectOf(ref), ref.number);
   const text = yield* readOptional(file);
   if (text === undefined) {
     return emptyBrief();
@@ -40061,8 +40816,11 @@ var byId = (left, right) => compareIds(left.id, right.id);
 
 // src/lens/prepare/batching.ts
 var byActivity = (left, right) => left.entry.lastActivity.localeCompare(right.entry.lastActivity) || left.entry.pr - right.entry.pr;
-var batchIndex = (name, repo) => {
-  const prefix3 = `${repoKey(repo)}-`;
+var batchIndex = (name, project) => {
+  const repo = parseProjectKey(project)?.repo;
+  if (repo === undefined)
+    return;
+  const prefix3 = `${repo}-`;
   if (!name.startsWith(prefix3)) {
     return;
   }
@@ -40152,9 +40910,8 @@ var lensPrepare = (input) => exports_Effect.gen(function* () {
   const today = yield* todayUtc;
   const requested = yield* readRefs(input.changedFile);
   const pending = yield* readPending(input.stateDir);
-  const names = yield* readNames(lensDir(input.stateDir));
   const known = dedupeRefs([...requested, ...pending]);
-  const recovered = yield* recoverLeftovers(input.stateDir, names, known);
+  const recovered = yield* recoverLeftovers(input.stateDir, known);
   const selection = yield* selectFresh(input, dedupeRefs([...known, ...recovered]), today);
   const gated = yield* gateAttempts(input, selection.included);
   yield* writePending(input.stateDir, gated.kept.map((item) => item.ref));
@@ -40193,7 +40950,7 @@ var selectFresh = (input, refs, today) => exports_Effect.gen(function* () {
   return { included, lenses };
 });
 var loadFresh = (input, ref, today, lenses) => exports_Effect.gen(function* () {
-  const document = yield* lensFor(input, ref.repo, today, lenses);
+  const document = yield* lensFor(input, projectOf(ref), today, lenses);
   const outcome = yield* loadOne(input, ref, document);
   if (outcome._tag === "HashSkip") {
     yield* logEvent(`skip ${ref.line} unchanged`);
@@ -40238,14 +40995,15 @@ var numbersAlone = (repo, alone) => {
 var groupPrepared = (items) => {
   const groups = new Map;
   for (const item of items) {
-    const list = groups.get(item.ref.repo) ?? [];
+    const key5 = projectOf(item.ref);
+    const list = groups.get(key5) ?? [];
     list.push(item);
-    groups.set(item.ref.repo, list);
+    groups.set(key5, list);
   }
   return groups;
 };
 // src/lens/apply/apply.ts
-import path12 from "node:path";
+import path15 from "node:path";
 
 // src/lens/model/classifier-output.ts
 var ExistingRuleItem = exports_Schema.Struct({
@@ -40300,7 +41058,7 @@ var Merge = exports_Schema.Struct({
   statement: ClassifierStatement
 });
 var ClassifierOutput = exports_Schema.Struct({
-  repo: SafeRepo,
+  repo: SafeProject,
   prs: exports_Schema.Array(ClassifierPr),
   rewords: exports_Schema.Array(Reword).check(exports_Schema.isMaxLength(MAX_REWORDS)),
   merges: exports_Schema.Array(Merge).check(exports_Schema.isMaxLength(MAX_MERGES))
@@ -40332,29 +41090,29 @@ var limitDecisions = (items) => {
 };
 
 // src/code/code-layout.ts
-import path4 from "node:path";
+import path7 from "node:path";
 function codeLayout(stateDir, owner, repo) {
   const ownerKey = repoKey(owner);
   const repoDirName = repoKey(repo);
   if (ownerKey.length === 0 || repoDirName.length === 0)
     return null;
-  const cacheRoot = path4.join(stateDir, "code");
-  const ownerDir = path4.join(cacheRoot, ownerKey);
-  const repoDir = path4.join(ownerDir, repoDirName);
+  const cacheRoot = path7.join(stateDir, "code");
+  const ownerDir = path7.join(cacheRoot, ownerKey);
+  const repoDir = path7.join(ownerDir, repoDirName);
   return {
     cacheRoot,
     ownerDir,
-    bare: path4.join(ownerDir, `${repoDirName}.git`),
+    bare: path7.join(ownerDir, `${repoDirName}.git`),
     repoDir,
-    scopeFile: path4.join(ownerDir, `${repoDirName}.scopes.json`),
-    lockDir: path4.join(ownerDir, `${repoDirName}.lock`),
-    lastFetch: path4.join(ownerDir, `${repoDirName}.last-fetch`),
+    scopeFile: path7.join(ownerDir, `${repoDirName}.scopes.json`),
+    lockDir: path7.join(ownerDir, `${repoDirName}.lock`),
+    lastFetch: path7.join(ownerDir, `${repoDirName}.last-fetch`),
     ownerKey,
     repoDirName
   };
 }
 function worktreePath(repoDir, number3, sha) {
-  return path4.join(repoDir, `pr-${number3}-${sha7(sha)}`);
+  return path7.join(repoDir, `pr-${number3}-${sha7(sha)}`);
 }
 function readyPath(worktree) {
   return `${worktree}.ready`;
@@ -40428,11 +41186,11 @@ function isFresh(builtAt, nowMs) {
   return nowMs - parsed <= SCOPE_MAP_MAX_AGE_MS;
 }
 // src/code/scope-map-refresh.ts
-import path11 from "node:path";
+import path14 from "node:path";
 import { randomUUID as randomUUID2 } from "node:crypto";
 
 // src/code/lock.ts
-import path5 from "node:path";
+import path8 from "node:path";
 import { rmdir as rmdir2 } from "node:fs/promises";
 import { randomUUID } from "node:crypto";
 
@@ -40464,7 +41222,7 @@ function withCodeLock(lockDir, use, attempts, waitMs = LOCK_POLL_MS) {
 function acquireLock(dir, attempts, waitMs) {
   return exports_Effect.gen(function* () {
     const fs = yield* exports_FileSystem.FileSystem;
-    yield* fs.makeDirectory(path5.dirname(dir), { recursive: true }).pipe(exports_Effect.mapError((error) => codeFailure(error.message)));
+    yield* fs.makeDirectory(path8.dirname(dir), { recursive: true }).pipe(exports_Effect.mapError((error) => codeFailure(error.message)));
     for (let attempt3 = 0;attempt3 < attempts; attempt3 += 1) {
       if (yield* tryAcquire(dir))
         return;
@@ -40496,7 +41254,7 @@ function writePid(dir) {
     const fs = yield* exports_FileSystem.FileSystem;
     const pid = `${process.pid}
 `;
-    const file = path5.join(dir, "pid");
+    const file = path8.join(dir, "pid");
     yield* fs.writeFileString(file, pid).pipe(exports_Effect.mapError((error) => codeFailure(error.message)));
     const got = yield* fs.readFileString(file).pipe(exports_Effect.match({ onFailure: () => "", onSuccess: (text) => text }));
     return got === pid;
@@ -40513,14 +41271,14 @@ function stealLock(dir) {
       return false;
     yield* fs.remove(dest, { recursive: true }).pipe(exports_Effect.ignore);
     const logger = yield* VaultLogger;
-    yield* logger.log(`code lock stole ${path5.basename(dir)}`);
+    yield* logger.log(`code lock stole ${path8.basename(dir)}`);
     return true;
   });
 }
 function ownerDead(dir) {
   return exports_Effect.gen(function* () {
     const fs = yield* exports_FileSystem.FileSystem;
-    const text = yield* fs.readFileString(path5.join(dir, "pid")).pipe(exports_Effect.match({ onFailure: () => "", onSuccess: (value3) => value3 }));
+    const text = yield* fs.readFileString(path8.join(dir, "pid")).pipe(exports_Effect.match({ onFailure: () => "", onSuccess: (value3) => value3 }));
     const trimmed = text.trim();
     if (trimmed.length === 0)
       return yield* dirOlderThan(dir, LOCK_PID_GRACE_MS);
@@ -40552,10 +41310,10 @@ function releaseLock(dir) {
     const exists3 = yield* fs.exists(dir).pipe(exports_Effect.match({ onFailure: () => false, onSuccess: (value3) => value3 }));
     if (!exists3)
       return;
-    const text = yield* fs.readFileString(path5.join(dir, "pid")).pipe(exports_Effect.match({ onFailure: () => "", onSuccess: (value3) => value3 }));
+    const text = yield* fs.readFileString(path8.join(dir, "pid")).pipe(exports_Effect.match({ onFailure: () => "", onSuccess: (value3) => value3 }));
     if (text.trim() !== String(process.pid))
       return yield* refuseRelease(dir, text.trim());
-    const removedPid = yield* fs.remove(path5.join(dir, "pid")).pipe(exports_Effect.match({ onFailure: () => false, onSuccess: () => true }));
+    const removedPid = yield* fs.remove(path8.join(dir, "pid")).pipe(exports_Effect.match({ onFailure: () => false, onSuccess: () => true }));
     if (!removedPid)
       return yield* logRelease(dir);
     if (!(yield* removeEmpty(dir)))
@@ -40572,18 +41330,18 @@ function refuseRelease(dir, owner) {
   return exports_Effect.gen(function* () {
     const logger = yield* VaultLogger;
     const who = owner.length > 0 ? owner : "missing";
-    yield* logger.log(`ERROR lock refusing to release ${path5.basename(dir)} (owner ${who})`);
+    yield* logger.log(`ERROR lock refusing to release ${path8.basename(dir)} (owner ${who})`);
   });
 }
 function logRelease(dir) {
   return exports_Effect.gen(function* () {
     const logger = yield* VaultLogger;
-    yield* logger.log(`ERROR lock rmdir ${path5.basename(dir)} failed`);
+    yield* logger.log(`ERROR lock rmdir ${path8.basename(dir)} failed`);
   });
 }
 
 // src/code/scope-log.ts
-import path6 from "node:path";
+import path9 from "node:path";
 
 // src/log/format-log-line.ts
 function formatLogLine(epochMs, message) {
@@ -40609,26 +41367,26 @@ function append3(stateDir, line) {
   return exports_Effect.gen(function* () {
     const fs = yield* exports_FileSystem.FileSystem;
     yield* fs.makeDirectory(stateDir, { recursive: true }).pipe(exports_Effect.ignore);
-    yield* fs.writeFileString(path6.join(stateDir, LOG_FILE_NAME), `${line}
+    yield* fs.writeFileString(path9.join(stateDir, LOG_FILE_NAME), `${line}
 `, { flag: "a" }).pipe(exports_Effect.ignore);
   });
 }
 
 // src/code/assert-inside.ts
-import path8 from "node:path";
+import path11 from "node:path";
 
 // src/code/inside-cache.ts
-import path7 from "node:path";
+import path10 from "node:path";
 function isInsideCache(cacheRoot, candidate) {
-  if (!path7.isAbsolute(candidate) || candidate.includes("\x00") || candidate.includes(`
+  if (!path10.isAbsolute(candidate) || candidate.includes("\x00") || candidate.includes(`
 `))
     return false;
-  const root = path7.resolve(cacheRoot);
-  const target = path7.resolve(candidate);
-  const relative = path7.relative(root, target);
+  const root = path10.resolve(cacheRoot);
+  const target = path10.resolve(candidate);
+  const relative = path10.relative(root, target);
   if (relative === "")
     return true;
-  return relative !== ".." && !relative.startsWith(`..${path7.sep}`) && !path7.isAbsolute(relative);
+  return relative !== ".." && !relative.startsWith(`..${path10.sep}`) && !path10.isAbsolute(relative);
 }
 
 // src/code/assert-inside.ts
@@ -40648,7 +41406,7 @@ function assertOne(cacheRoot, candidate) {
   });
 }
 function realOrLexical(fs, candidate) {
-  return fs.realPath(candidate).pipe(exports_Effect.catch(() => exports_Effect.succeed(path8.resolve(candidate))));
+  return fs.realPath(candidate).pipe(exports_Effect.catch(() => exports_Effect.succeed(path11.resolve(candidate))));
 }
 function realCandidate(fs, root, candidate) {
   return exports_Effect.gen(function* () {
@@ -40676,11 +41434,11 @@ function inside(root, candidate) {
   return exports_Effect.succeed(candidate);
 }
 function missingLeaf(fs, root, candidate) {
-  const parent = path8.dirname(candidate);
+  const parent = path11.dirname(candidate);
   if (parent === candidate)
-    return exports_Effect.succeed(path8.resolve(candidate));
+    return exports_Effect.succeed(path11.resolve(candidate));
   return exports_Effect.gen(function* () {
-    return path8.join(yield* realCandidate(fs, root, parent), path8.basename(candidate));
+    return path11.join(yield* realCandidate(fs, root, parent), path11.basename(candidate));
   });
 }
 function lstatOf(fs, candidate) {
@@ -40897,7 +41655,7 @@ function one(token) {
 }
 
 // src/code/stream-nul.ts
-import { spawn as spawn3 } from "node:child_process";
+import { spawn as spawn4 } from "node:child_process";
 import { StringDecoder } from "node:string_decoder";
 function writeNulChunk(build2, decoder4, chunk) {
   pushNul(build2, decoder4.write(chunk));
@@ -40917,15 +41675,15 @@ function finishNul(build2) {
 }
 function runNulProcess(command, args2, env, timeoutMs) {
   return new Promise((resolve7, reject) => {
-    const child = spawn3(command, [...args2], { env, stdio: ["ignore", "pipe", "pipe"], detached: true });
+    const child = spawn4(command, [...args2], { env, stdio: ["ignore", "pipe", "pipe"], detached: true });
     const timer = setTimeout(() => {
-      killTree2(child);
+      killTree3(child);
       reject(new Error("git timed out"));
     }, timeoutMs);
     collectNul(child, timer, resolve7, reject);
   });
 }
-function killTree2(child) {
+function killTree3(child) {
   const pid = child.pid;
   if (pid === undefined)
     return;
@@ -40979,7 +41737,7 @@ var realGit = {
     catch: (error) => processFailure("git", error)
   })
 };
-function spawnGit(args2, limits, launch2 = realGit) {
+function spawnGit2(args2, limits, launch2 = realGit) {
   const refused = gitRefusal(args2, limits);
   if (refused !== null)
     return exports_Effect.fail(codeFailure(refused));
@@ -40998,7 +41756,7 @@ function runGitPaths(args2, limits, launch2 = realGit) {
 }
 function runGit(args2, limits, launch2 = realGit) {
   return exports_Effect.gen(function* () {
-    const result4 = yield* spawnGit(args2, limits, launch2);
+    const result4 = yield* spawnGit2(args2, limits, launch2);
     if (result4.exitCode !== 0)
       return yield* gitFailed(result4);
     return result4.stdout;
@@ -41037,218 +41795,6 @@ function commandTimeout(args2, protocol) {
   return GIT_TIMEOUT_MS;
 }
 
-// src/identity/ignored.ts
-var IGNORED_DIRS2 = new Set([
-  "node_modules",
-  "vendor",
-  ".git",
-  "dist",
-  "build",
-  "target",
-  ".venv",
-  "__pycache__"
-]);
-function pathIgnored(rel) {
-  return rel.split("/").some((part) => IGNORED_DIRS2.has(part));
-}
-
-// src/identity/repo-path.ts
-function normalizeRepoPath(input) {
-  const rest = stripDecorations(input.replaceAll("\\", "/").trim());
-  if (rest === "." || rest === "")
-    return "";
-  const parts2 = rest.split("/");
-  if (parts2.some((part) => part === "" || part === "." || part === ".."))
-    return null;
-  return parts2.join("/");
-}
-function stripDecorations(input) {
-  let rest = input;
-  let previous = "";
-  while (rest !== previous) {
-    previous = rest;
-    rest = stripOnce(rest);
-  }
-  return rest;
-}
-function stripOnce(path9) {
-  if (path9.startsWith("./"))
-    return path9.slice(2);
-  if (path9.startsWith("/"))
-    return path9.slice(1);
-  if (path9.length > 1 && path9.endsWith("/"))
-    return path9.slice(0, -1);
-  return path9;
-}
-
-// src/identity/classify-path.ts
-var NONE = { marker: false, manifestDir: null };
-function classifyPath(raw, lists) {
-  const rel = normalizeRepoPath(raw);
-  if (rel === null || rel === "" || pathIgnored(rel))
-    return NONE;
-  const slash = rel.lastIndexOf("/");
-  const dir = slash < 0 ? "" : rel.slice(0, slash);
-  const base = slash < 0 ? rel : rel.slice(slash + 1);
-  return {
-    marker: dir === "" && lists.markers.has(base),
-    manifestDir: lists.manifests.has(base) ? dir : null
-  };
-}
-
-// src/identity/root-signals.ts
-function workspaceRoot(readRootFile) {
-  const pkg = readRootFile(PACKAGE_JSON);
-  if (pkg !== undefined && hasWorkspacesKey(pkg))
-    return true;
-  const cargo = readRootFile(CARGO_TOML);
-  return cargo !== undefined && cargoHasWorkspace(cargo);
-}
-function hasWorkspacesKey(text) {
-  let value3;
-  try {
-    value3 = JSON.parse(text);
-  } catch {
-    return false;
-  }
-  if (!isRecord2(value3) || !Object.hasOwn(value3, WORKSPACES_KEY))
-    return false;
-  const workspaces = value3[WORKSPACES_KEY];
-  if (nonEmptyArray(workspaces))
-    return true;
-  if (!isRecord2(workspaces))
-    return false;
-  return nonEmptyArray(workspaces["packages"]);
-}
-function nonEmptyArray(value3) {
-  return Array.isArray(value3) && value3.length > 0;
-}
-function isRecord2(value3) {
-  return typeof value3 === "object" && value3 !== null && !Array.isArray(value3);
-}
-function cargoHasWorkspace(text) {
-  return text.split(/\r?\n/u).some((line) => line.replace(/[ \t]+$/u, "") === CARGO_WORKSPACE_LINE);
-}
-
-// src/identity/layout-from-paths.ts
-function layoutFromPaths(paths, readRootFile, lists) {
-  const manifestDirs = new Set;
-  if (!listsReady(lists))
-    return { monorepo: false, manifestDirs };
-  let marker = false;
-  for (const raw of paths) {
-    const found = classifyPath(raw, lists);
-    if (found.marker)
-      marker = true;
-    if (found.manifestDir !== null)
-      manifestDirs.add(found.manifestDir);
-  }
-  return { monorepo: marker || workspaceRoot(readRootFile), manifestDirs };
-}
-
-// src/identity/disk.ts
-function layoutForFiles(root, files, lists) {
-  return exports_Effect.gen(function* () {
-    const fs = yield* exports_FileSystem.FileSystem;
-    const path9 = yield* exports_Path.Path;
-    const found = yield* manifestPaths(fs, path9, root, files, lists);
-    const packageJson = yield* readRegular(fs, path9.join(root, PACKAGE_JSON));
-    const cargo = yield* readRegular(fs, path9.join(root, CARGO_TOML));
-    return layoutFromPaths(found, (name) => rootText2(name, packageJson, cargo), lists);
-  });
-}
-function manifestPaths(fs, path9, root, files, lists) {
-  return exports_Effect.gen(function* () {
-    const found = [];
-    for (const dir of ancestorDirs(files))
-      yield* addDir(fs, path9, root, dir, lists, found);
-    return found;
-  });
-}
-function addDir(fs, path9, root, dir, lists, found) {
-  return exports_Effect.gen(function* () {
-    for (const name of lists.manifests) {
-      const rel = dir.length === 0 ? name : `${dir}/${name}`;
-      if (yield* isRegular(fs, path9.join(root, rel)))
-        found.push(rel);
-    }
-    if (dir !== "")
-      return;
-    for (const name of lists.markers) {
-      if (yield* isRegular(fs, path9.join(root, name)))
-        found.push(name);
-    }
-  });
-}
-function ancestorDirs(files) {
-  const dirs = new Set([""]);
-  for (const file of files)
-    addAncestors(dirs, file);
-  return [...dirs];
-}
-function addAncestors(dirs, file) {
-  const rel = normalizeRepoPath(file);
-  if (rel === null || rel === "")
-    return;
-  let dir = "";
-  for (const part of rel.split("/").slice(0, -1)) {
-    dir = dir.length === 0 ? part : `${dir}/${part}`;
-    dirs.add(dir);
-  }
-}
-function rootText2(name, packageJson, cargo) {
-  if (name === PACKAGE_JSON)
-    return packageJson;
-  if (name === CARGO_TOML)
-    return cargo;
-  return;
-}
-function readRegular(fs, file) {
-  return exports_Effect.gen(function* () {
-    if (!(yield* isRegular(fs, file)))
-      return;
-    return yield* fs.readFileString(file).pipe(exports_Effect.catch(() => exports_Effect.succeed(undefined)));
-  });
-}
-function isRegular(fs, file) {
-  return fs.lstat(file).pipe(exports_Effect.match({
-    onFailure: () => false,
-    onSuccess: (info) => info.type === "File"
-  }));
-}
-// src/identity/scope.ts
-function scopeOf(layout, path9) {
-  return scopeOfFile(layout, path9);
-}
-function scopeOfFile(layout, path9) {
-  const rel = normalizeRepoPath(path9);
-  if (rel === null || rel === "")
-    return "";
-  const slash = rel.lastIndexOf("/");
-  if (slash < 0)
-    return "";
-  return scopeOfDir(layout, rel.slice(0, slash));
-}
-function scopeOfDir(layout, path9) {
-  if (!layout.monorepo)
-    return "";
-  const rel = normalizeRepoPath(path9);
-  if (rel === null || rel === "")
-    return "";
-  return walk3(layout, rel.split("/"));
-}
-function walk3(layout, parts2) {
-  let acc = "";
-  let found = "";
-  for (const part of parts2) {
-    if (IGNORED_DIRS2.has(part))
-      return found;
-    acc = acc === "" ? part : `${acc}/${part}`;
-    if (found === "" && layout.manifestDirs.has(acc))
-      found = acc;
-  }
-  return found;
-}
 // src/code/scope-map-layout.ts
 var ROOT_FILES = ["package.json", "Cargo.toml"];
 function layoutOf(paths, read3) {
@@ -41292,7 +41838,7 @@ function rootFromApi(owner, repo, branch, listing, query) {
 }
 
 // src/code/scope-map-git.ts
-import path10 from "node:path";
+import path13 from "node:path";
 
 // src/code/git-args.ts
 var DEFAULT_REV = "refs/vault/default^{commit}";
@@ -41335,11 +41881,11 @@ function lsTreeArgs(bare, protocol) {
 }
 
 // src/code/touch-file.ts
-import path9 from "node:path";
+import path12 from "node:path";
 function touchFile(file, nowMs) {
   return exports_Effect.gen(function* () {
     const fs = yield* exports_FileSystem.FileSystem;
-    yield* fs.makeDirectory(path9.dirname(file), { recursive: true }).pipe(exports_Effect.mapError((error) => codeFailure(error.message)));
+    yield* fs.makeDirectory(path12.dirname(file), { recursive: true }).pipe(exports_Effect.mapError((error) => codeFailure(error.message)));
     const exists3 = yield* fs.exists(file).pipe(exports_Effect.mapError((error) => codeFailure(error.message)));
     if (!exists3)
       yield* fs.writeFileString(file, "").pipe(exports_Effect.mapError((error) => codeFailure(error.message)));
@@ -41383,8 +41929,8 @@ function rootFromClone(bare, paths, git) {
 }
 function catBlob(bare, file, git) {
   return exports_Effect.gen(function* () {
-    const limits = { cacheRoot: path10.dirname(path10.dirname(bare)), fileProtocol: FILE_PROTOCOL_NEVER };
-    const result4 = yield* spawnGit(catFileBlobArgs(bare, file, FILE_PROTOCOL_NEVER), limits, git);
+    const limits = { cacheRoot: path13.dirname(path13.dirname(bare)), fileProtocol: FILE_PROTOCOL_NEVER };
+    const result4 = yield* spawnGit2(catFileBlobArgs(bare, file, FILE_PROTOCOL_NEVER), limits, git);
     if (result4.exitCode !== 0)
       return;
     return result4.stdout;
@@ -41427,9 +41973,9 @@ function writeMap(file, sha, branch, layout) {
   const body = mapBody(sha, branch, layout);
   return exports_Effect.gen(function* () {
     const fs = yield* exports_FileSystem.FileSystem;
-    const dir = path11.dirname(file);
+    const dir = path14.dirname(file);
     yield* fs.makeDirectory(dir, { recursive: true }).pipe(exports_Effect.mapError((error) => codeFailure(error.message)));
-    const temp = path11.join(dir, `.${path11.basename(file)}.${process.pid}.${randomUUID2()}.tmp`);
+    const temp = path14.join(dir, `.${path14.basename(file)}.${process.pid}.${randomUUID2()}.tmp`);
     yield* fs.writeFileString(temp, body).pipe(exports_Effect.mapError((error) => codeFailure(error.message)));
     yield* fs.rename(temp, file).pipe(exports_Effect.mapError((error) => codeFailure(error.message)));
   });
@@ -41467,7 +42013,7 @@ var addScope = (found, scope3) => {
 var readStoredMap = (stateDir, owner, repo) => readScopeMap(stateDir, owner, repo);
 var loadDecisionScopes = (stateDir, batch, readMap = readStoredMap) => exports_Effect.gen(function* () {
   const slices = yield* exports_Effect.all(batch.prs.map((pr) => readSlice(stateDir, batch.repo, pr.pr)));
-  const layout = yield* layoutFor(stateDir, firstOwner(slices), batch.repo, readMap);
+  const layout = yield* layoutFor(stateDir, firstOwner(slices), parseProjectKey(batch.repo)?.repo, readMap);
   const scopes = new Map;
   for (let index2 = 0;index2 < batch.prs.length; index2 += 1) {
     const pr = batch.prs[index2];
@@ -41487,7 +42033,7 @@ var firstOwner = (slices) => {
 };
 var noLayout = () => null;
 var layoutFor = (stateDir, owner, repo, readMap) => {
-  if (owner === undefined)
+  if (owner === undefined || repo === undefined || repo.length === 0)
     return exports_Effect.succeed(noLayout());
   return readMap(stateDir, owner, repo).pipe(exports_Effect.matchEffect({
     onFailure: () => logEvent(`scope map unavailable for ${owner}/${repo}`).pipe(exports_Effect.as(null)),
@@ -41968,7 +42514,7 @@ var headingHit = (content, wantH2) => wantH2 ? content.startsWith("## ") : conte
 // src/lens/apply/yaml-plain.ts
 var YAML_RESERVED = /^(?:true|false|null|yes|no|on|off|~)$/iu;
 var YAML_NUMBER = /^[-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?$/u;
-var YAML_PLAIN = /^[A-Za-z0-9 ._\u2014-]+$/u;
+var YAML_PLAIN = /^[A-Za-z0-9 ._/\u2014-]+$/u;
 var yamlPlain = (value3) => needsYamlQuotes(value3) ? JSON.stringify(value3) : value3;
 var needsYamlQuotes = (value3) => value3.length === 0 || value3 !== value3.trim() || startsYamlPunctuation(value3) || YAML_RESERVED.test(value3) || YAML_NUMBER.test(value3) || !YAML_PLAIN.test(value3);
 var startsYamlPunctuation = (value3) => value3.startsWith("-") || value3.startsWith("?") || value3.startsWith(":");
@@ -42108,7 +42654,7 @@ var weakenedLine = (repo, rule) => {
   return `- ${rule.statement} conceded in ${links}`;
 };
 var wikilinks = (repo, prs) => prs.map((pr) => noteLink(repo, pr)).join(" ");
-var noteLink = (repo, pr) => `[[${repoKey(repo)}-pr-${pr}]]`;
+var noteLink = (project, pr) => `[[${flatKeyFromProject(project)}-pr-${pr}]]`;
 
 // src/lens/apply/validate.ts
 var rejectionReason = (document, input, output) => repoReason(document, input, output) ?? prSetReason(input, output) ?? itemReason(document, input, output) ?? rewordReason(document, output) ?? mergeReason(document, input.lens, output);
@@ -42352,11 +42898,15 @@ var droppedRuleIds = (output) => {
 };
 
 // src/lens/apply/apply.ts
+var batchMatches = (name, owner, project) => {
+  const parts2 = parseProjectKey(project);
+  return parts2 !== null && parts2.owner === owner && batchIndex(name, project) !== undefined;
+};
 var lensApply = (input) => exports_Effect.gen(function* () {
   const today = yield* todayUtc;
   const located = yield* locateBatch(input);
   const batch = yield* decodeInput(located.inFile);
-  if (batchIndex(path12.basename(located.inFile), batch.repo) === undefined) {
+  if (!batchMatches(path15.basename(located.inFile), located.owner, batch.repo)) {
     return yield* invalid5(`batch file name does not match repo ${batch.repo}`, located.inFile);
   }
   const read3 = yield* readClassifier(located.outFile);
@@ -42372,15 +42922,45 @@ var lensApply = (input) => exports_Effect.gen(function* () {
   return yield* commit(input, located, batch, read3.output, loaded, pending, today);
 });
 var locateBatch = (input) => exports_Effect.gen(function* () {
-  const inFile = path12.resolve(input.batchFile);
+  const inFile = path15.resolve(input.batchFile);
   const outFile = batchOutFile(inFile);
-  if (outFile === undefined) {
+  if (outFile === undefined)
     return yield* invalid5("batch file must end in .in.json", inFile);
-  }
-  if (path12.dirname(inFile) !== lensDir(input.stateDir)) {
+  const parent = path15.dirname(inFile);
+  const owner = path15.basename(parent);
+  const lens = lensDir(input.stateDir);
+  const real = yield* ownerDirectory(lens, parent, owner);
+  if (real === undefined || !(yield* fileInside(real, inFile)) || !(yield* outStays(real, outFile))) {
     return yield* invalid5("batch file is outside the state lens directory", inFile);
   }
-  return { inFile, outFile };
+  return { inFile, outFile, owner };
+});
+var ownerDirectory = (lens, parent, owner) => exports_Effect.gen(function* () {
+  if (path15.dirname(parent) !== lens || !isOwnerDir(owner))
+    return;
+  const fs = yield* exports_FileSystem.FileSystem;
+  const info = yield* fs.lstat(parent).pipe(exports_Effect.option);
+  if (info._tag !== "Some" || info.value.type !== "Directory")
+    return;
+  const lensReal = yield* fs.realPath(lens).pipe(exports_Effect.option);
+  const parentReal = yield* fs.realPath(parent).pipe(exports_Effect.option);
+  if (lensReal._tag !== "Some" || parentReal._tag !== "Some")
+    return;
+  if (path15.dirname(parentReal.value) !== lensReal.value)
+    return;
+  return parentReal.value;
+});
+var fileInside = (root, file) => exports_Effect.gen(function* () {
+  const fs = yield* exports_FileSystem.FileSystem;
+  const real = yield* fs.realPath(file).pipe(exports_Effect.option);
+  return real._tag === "Some" && isPathInside(root, real.value);
+});
+var outStays = (root, outFile) => exports_Effect.gen(function* () {
+  const fs = yield* exports_FileSystem.FileSystem;
+  const info = yield* fs.lstat(outFile).pipe(exports_Effect.option);
+  if (info._tag !== "Some")
+    return true;
+  return yield* fileInside(root, outFile);
 });
 var decodeInput = (inFile) => exports_Effect.gen(function* () {
   return yield* decodeStrict(BatchInput, yield* readJson(inFile), inFile);
@@ -42400,11 +42980,16 @@ var commit = (input, located, batch, output, loaded, pending, today) => exports_
   yield* atomicWrite(lensMdFile(input.vaultDir, merged.repo), markdown);
   yield* writePending(input.stateDir, pending);
   yield* clearBatchAttempts(input.stateDir, batch);
-  yield* removeIfPresent(located.outFile);
-  yield* removeIfPresent(located.inFile);
+  yield* dropBatch(input.stateDir, located.outFile);
+  yield* dropBatch(input.stateDir, located.inFile);
   yield* logLeftOut(merged.repo, output);
   yield* logEvent(`apply ${merged.repo}`);
   return resultOf2(merged, markdown, today);
+});
+var dropBatch = (stateDir, file) => exports_Effect.gen(function* () {
+  const removed = yield* removeInside(stateDir, file).pipe(exports_Effect.mapError((error) => writeError(error.message, file)));
+  if (removed)
+    yield* logEvent(`remove ${file}`);
 });
 var logLeftOut = (repo, output) => exports_Effect.gen(function* () {
   for (const pr of output.prs) {
@@ -42424,7 +43009,7 @@ var hashesOf = (batch) => {
 var nextPending = (stateDir, batch) => exports_Effect.gen(function* () {
   const refs = yield* readPending(stateDir);
   const drop2 = new Set(batch.prs.map((pr) => `${batch.repo}#${pr.pr}`));
-  return refs.filter((ref) => !drop2.has(`${ref.repo}#${ref.number}`));
+  return refs.filter((ref) => !drop2.has(`${ref.owner}/${ref.repo}#${ref.number}`));
 });
 var resultOf2 = (document, markdown, today) => ({
   repo: document.repo,
@@ -42453,8 +43038,8 @@ var decodeLensDocument = (value3) => decodeStrict(LensDocument, value3, "review-
 function vaultLoggerLive(stateDir) {
   return exports_Layer.effect(VaultLogger, exports_Effect.gen(function* () {
     const fs = yield* exports_FileSystem.FileSystem;
-    const path13 = yield* exports_Path.Path;
-    const logPath = path13.join(stateDir, LOG_FILE_NAME);
+    const path16 = yield* exports_Path.Path;
+    const logPath = path16.join(stateDir, LOG_FILE_NAME);
     return {
       log: (message) => exports_Effect.gen(function* () {
         const line = formatLogLine(Date.now(), message);
@@ -42471,16 +43056,16 @@ function vaultLoggerLive(stateDir) {
 }
 
 // src/code/code-block.ts
-import path15 from "node:path";
+import path18 from "node:path";
 
 // src/code/scope-docs.ts
 import { lstat as lstat3, readdir } from "node:fs/promises";
-import path13 from "node:path";
+import path16 from "node:path";
 var ignored = new Set(IGNORED_DIRS);
 var ROOT_DOCS = ["README.md", "AGENTS.md", "CLAUDE.md"];
 function scopeDocs(root, scope3) {
   return exports_Effect.gen(function* () {
-    const dir = scope3.length === 0 ? root : path13.join(root, scope3);
+    const dir = scope3.length === 0 ? root : path16.join(root, scope3);
     const listed = directMarkdown(yield* namesOf(dir)).map((name) => repoJoin(scope3, name));
     const nested = yield* nestedDocs(dir, scope3);
     return [...listed, ...nested].slice(0, SCOPE_DOC_CAP);
@@ -42490,15 +43075,15 @@ function repoDocList(root, keys4) {
   return exports_Effect.gen(function* () {
     const names = yield* namesOf(root);
     const head3 = ROOT_DOCS.filter((name) => names.includes(name));
-    const nested = (yield* walkMd(path13.join(root, "docs"), "docs", { seen: 0 })).filter((file) => mentions(file, keys4));
+    const nested = (yield* walkMd(path16.join(root, "docs"), "docs", { seen: 0 })).filter((file) => mentions(file, keys4));
     return [...head3, ...nested.sort(byShallow)].slice(0, REPO_DOC_CAP);
   });
 }
 function nestedDocs(dir, scope3) {
   const budget = { seen: 0 };
   return exports_Effect.gen(function* () {
-    const docs = yield* walkMd(path13.join(dir, "docs"), repoJoin(scope3, "docs"), budget);
-    const adr = yield* walkMd(path13.join(dir, "adr"), repoJoin(scope3, "adr"), budget);
+    const docs = yield* walkMd(path16.join(dir, "docs"), repoJoin(scope3, "docs"), budget);
+    const adr = yield* walkMd(path16.join(dir, "adr"), repoJoin(scope3, "adr"), budget);
     return [...docs, ...adr].sort(byShallow);
   });
 }
@@ -42537,7 +43122,7 @@ function walkLevel(dir, prefix3, depth, budget) {
         continue;
       const rel = repoJoin(prefix3, entry.name);
       if (entry.kind === "dir" && depth < DOC_DEPTH)
-        found.push(...yield* walkLevel(path13.join(dir, entry.name), rel, depth + 1, budget));
+        found.push(...yield* walkLevel(path16.join(dir, entry.name), rel, depth + 1, budget));
       else if (entry.kind === "file" && isDoc(entry.name))
         found.push(rel);
     }
@@ -42558,7 +43143,7 @@ async function readEntries(dir, budget) {
       break;
     if (budget !== undefined)
       budget.seen += 1;
-    entries3.push({ name, kind: await kindOf(path13.join(dir, name)) });
+    entries3.push({ name, kind: await kindOf(path16.join(dir, name)) });
   }
   return entries3;
 }
@@ -42588,12 +43173,12 @@ function mentions(file, keys4) {
 }
 
 // src/code/scope-name.ts
-import path14 from "node:path";
+import path17 from "node:path";
 var PackageName = exports_Schema.Struct({
   name: exports_Schema.optional(exports_Schema.String)
 });
 function scopeName(root, scope3, repo) {
-  const file = path14.join(scope3.length === 0 ? root : path14.join(root, scope3), "package.json");
+  const file = path17.join(scope3.length === 0 ? root : path17.join(root, scope3), "package.json");
   return readPackageName(file).pipe(exports_Effect.map((name) => name ?? fallbackName(scope3, repo)));
 }
 function fallbackName(scope3, repo) {
@@ -42671,7 +43256,7 @@ function scopeMissing(root, scope3) {
     return exports_Effect.succeed(false);
   return exports_Effect.gen(function* () {
     const fs = yield* exports_FileSystem.FileSystem;
-    const exists3 = yield* fs.exists(path15.join(root, scope3)).pipe(exports_Effect.match({ onFailure: () => false, onSuccess: (value3) => value3 }));
+    const exists3 = yield* fs.exists(path18.join(root, scope3)).pipe(exports_Effect.match({ onFailure: () => false, onSuccess: (value3) => value3 }));
     return !exists3;
   });
 }
@@ -42695,7 +43280,7 @@ function scopeFor(root, layout, map14, file) {
     return exports_Effect.succeed(atHead);
   return exports_Effect.gen(function* () {
     const fs = yield* exports_FileSystem.FileSystem;
-    const exists3 = yield* fs.exists(path15.join(root, file)).pipe(exports_Effect.match({ onFailure: () => true, onSuccess: (value3) => value3 }));
+    const exists3 = yield* fs.exists(path18.join(root, file)).pipe(exports_Effect.match({ onFailure: () => true, onSuccess: (value3) => value3 }));
     if (exists3)
       return "";
     return scopeOf(map14, file);
@@ -42732,7 +43317,7 @@ function baseName(scopePath) {
 }
 
 // src/code/ensure-clone.ts
-import path16 from "node:path";
+import path19 from "node:path";
 
 // src/fs/names-or-none.ts
 var NO_NAMES = [];
@@ -42748,7 +43333,7 @@ function ensureClone(bare, url, limits, launch2) {
   return exports_Effect.gen(function* () {
     if (yield* hasHead(bare))
       return;
-    yield* removeDeadTemps(path16.dirname(bare), path16.basename(bare));
+    yield* removeDeadTemps(path19.dirname(bare), path19.basename(bare));
     const tmp = `${bare}.tmp-${process.pid}`;
     const failed = yield* cloneInto(tmp, url, limits, launch2);
     if (failed !== undefined)
@@ -42772,7 +43357,7 @@ function removeHeadless(bare) {
 function hasHead(bare) {
   return exports_Effect.gen(function* () {
     const fs = yield* exports_FileSystem.FileSystem;
-    return yield* fs.exists(path16.join(bare, "HEAD")).pipe(exports_Effect.mapError((error) => codeFailure(error.message)));
+    return yield* fs.exists(path19.join(bare, "HEAD")).pipe(exports_Effect.mapError((error) => codeFailure(error.message)));
   });
 }
 function cloneInto(tmp, url, limits, launch2) {
@@ -42800,7 +43385,7 @@ function removeDeadTemps(dir, bareName) {
     for (const name of names) {
       if (!deadTemp(name, prefix3))
         continue;
-      yield* fs.remove(path16.join(dir, name), { recursive: true, force: true }).pipe(exports_Effect.ignore);
+      yield* fs.remove(path19.join(dir, name), { recursive: true, force: true }).pipe(exports_Effect.ignore);
     }
   });
 }
@@ -42820,7 +43405,7 @@ function logGit(command) {
 }
 
 // src/code/ensure-worktree.ts
-import path17 from "node:path";
+import path20 from "node:path";
 
 // src/code/remove-worktree.ts
 function deleteWorktree(bare, worktree, limits, launch2) {
@@ -42884,7 +43469,7 @@ function prune(bare, limits, launch2) {
 function addWorktree(bare, worktree, sha, limits, launch2) {
   return exports_Effect.gen(function* () {
     const fs = yield* exports_FileSystem.FileSystem;
-    yield* fs.makeDirectory(path17.dirname(worktree), { recursive: true }).pipe(exports_Effect.mapError((error) => codeFailure(error.message)));
+    yield* fs.makeDirectory(path20.dirname(worktree), { recursive: true }).pipe(exports_Effect.mapError((error) => codeFailure(error.message)));
     yield* logGit("worktree add");
     yield* runGit(worktreeAddArgs(bare, worktree, sha, limits.fileProtocol), limits, launch2);
   });
@@ -42913,13 +43498,13 @@ function fetchHead(bare, lastFetch, pr, sha, limits, launch2) {
 function fetchOnce(bare, lastFetch, pr, limits, launch2) {
   return exports_Effect.gen(function* () {
     yield* logGit("fetch");
-    yield* spawnGit(fetchPullArgs(bare, pr, limits.fileProtocol), limits, launch2).pipe(exports_Effect.flatMap(requireZero));
+    yield* spawnGit2(fetchPullArgs(bare, pr, limits.fileProtocol), limits, launch2).pipe(exports_Effect.flatMap(requireZero));
     yield* touchFile(lastFetch, Date.now());
   });
 }
 function hasCommit(bare, sha, limits, launch2) {
   return exports_Effect.gen(function* () {
-    const result4 = yield* spawnGit(catFileExistsArgs(bare, sha, limits.fileProtocol), limits, launch2);
+    const result4 = yield* spawnGit2(catFileExistsArgs(bare, sha, limits.fileProtocol), limits, launch2);
     return result4.exitCode === 0;
   });
 }
@@ -42931,7 +43516,7 @@ function requireZero(result4) {
 }
 
 // src/code/prune-worktrees.ts
-import path18 from "node:path";
+import path21 from "node:path";
 var PR_DIR = /^pr-([1-9][0-9]*)-[0-9a-f]{7}$/u;
 function pruneWorktrees(bare, repoDir, limits, idleDays, maxWorktrees, nowMs, launch2) {
   return exports_Effect.gen(function* () {
@@ -42954,7 +43539,7 @@ function listWorktrees(repoDir) {
     if (!exists3)
       return [];
     const names = yield* fs.readDirectory(repoDir).pipe(exports_Effect.mapError((error) => codeFailure(error.message)));
-    return names.filter((name) => PR_DIR.test(name)).map((name) => path18.join(repoDir, name));
+    return names.filter((name) => PR_DIR.test(name)).map((name) => path21.join(repoDir, name));
   });
 }
 function ageOf(dir, nowMs) {
@@ -43002,7 +43587,7 @@ function deleteRef(bare, pr, limits, launch2) {
   });
 }
 function prNumber(dir) {
-  const match10 = PR_DIR.exec(path18.basename(dir));
+  const match10 = PR_DIR.exec(path21.basename(dir));
   const digits = match10?.[1];
   if (digits === undefined)
     return null;
@@ -43010,7 +43595,7 @@ function prNumber(dir) {
 }
 
 // src/code/sweep-clones.ts
-import path19 from "node:path";
+import path22 from "node:path";
 var GIT_DIR = ".git";
 function sweepClones(cacheRoot, nowMs) {
   return exports_Effect.gen(function* () {
@@ -43020,7 +43605,7 @@ function sweepClones(cacheRoot, nowMs) {
   });
 }
 function sweepOne(bare, nowMs) {
-  const repoDir = repoDirOf(path19.dirname(bare), path19.basename(bare));
+  const repoDir = repoDirOf(path22.dirname(bare), path22.basename(bare));
   if (repoDir === undefined)
     return exports_Effect.void;
   return withCodeLock(lockOf(repoDir), removeIdle(bare, repoDir, nowMs), 1, 0).pipe(exports_Effect.match({ onFailure: () => {
@@ -43031,7 +43616,7 @@ function sweepOne(bare, nowMs) {
 }
 function removeIdle(bare, repoDir, nowMs) {
   return exports_Effect.gen(function* () {
-    if (samePath(repoDir, path19.dirname(bare)))
+    if (samePath(repoDir, path22.dirname(bare)))
       return;
     if ((yield* listWorktrees(repoDir)).length > 0)
       return;
@@ -43063,11 +43648,11 @@ function bareClones(cacheRoot) {
     const owners = yield* realDirs(cacheRoot);
     const found = [];
     for (const owner of owners) {
-      const ownerDir = path19.join(cacheRoot, owner);
+      const ownerDir = path22.join(cacheRoot, owner);
       const names = yield* realDirs(ownerDir);
       for (const name of names) {
         if (repoDirOf(ownerDir, name) !== undefined)
-          found.push(path19.join(ownerDir, name));
+          found.push(path22.join(ownerDir, name));
       }
     }
     return found;
@@ -43087,7 +43672,7 @@ function repoDirOf(ownerDir, name) {
   const repo = repoName(name);
   if (repo === undefined)
     return;
-  const repoDir = path19.join(ownerDir, repo);
+  const repoDir = path22.join(ownerDir, repo);
   if (samePath(repoDir, ownerDir))
     return;
   return repoDir;
@@ -43101,7 +43686,7 @@ function repoName(name) {
   return repo;
 }
 function samePath(left, right) {
-  return path19.resolve(left) === path19.resolve(right);
+  return path22.resolve(left) === path22.resolve(right);
 }
 function lockOf(repoDir) {
   return `${repoDir}.lock`;
@@ -43218,22 +43803,44 @@ function staleDiffNames(files, nowMs) {
 function cleanupDiffs(stateDir, nowMs) {
   return exports_Effect.gen(function* () {
     const fs = yield* exports_FileSystem.FileSystem;
-    const path20 = yield* exports_Path.Path;
-    const directory = path20.join(stateDir, "briefs");
-    const exists3 = yield* fs.exists(directory).pipe(exports_Effect.mapError((error) => new VaultWriteError({ message: error.message, path: directory })));
-    if (!exists3)
+    const path23 = yield* exports_Path.Path;
+    const briefs = path23.join(stateDir, "briefs");
+    if (!(yield* isRealDirectory(briefs)))
       return;
-    const names = yield* fs.readDirectory(directory).pipe(exports_Effect.mapError((error) => new VaultWriteError({ message: error.message, path: directory })));
-    const files = [];
-    for (const name of names) {
-      const info = yield* fs.stat(path20.join(directory, name)).pipe(exports_Effect.mapError((error) => new VaultWriteError({ message: error.message, path: name })));
-      const mtimeMs = exports_Option.match(info.mtime, { onNone: () => nowMs, onSome: (date) => date.getTime() });
-      files.push({ name, mtimeMs });
-    }
-    for (const name of staleDiffNames(files, nowMs)) {
-      yield* fs.remove(path20.join(directory, name)).pipe(exports_Effect.mapError((error) => new VaultWriteError({ message: error.message, path: name })));
+    for (const owner of yield* realOwnerNames(briefs)) {
+      yield* cleanOwner(fs, path23, stateDir, path23.join(briefs, owner), nowMs);
     }
   });
+}
+function cleanOwner(fs, path23, stateDir, dir, nowMs) {
+  return exports_Effect.gen(function* () {
+    const files = [];
+    for (const name of yield* namesOrNone(fs, dir)) {
+      const stamped = yield* stampedFile(fs, path23.join(dir, name), name, nowMs);
+      if (stamped !== undefined)
+        files.push(stamped);
+    }
+    for (const name of staleDiffNames(files, nowMs)) {
+      yield* removeDiff(stateDir, path23.join(dir, name));
+    }
+  });
+}
+function stampedFile(fs, file, name, nowMs) {
+  return exports_Effect.gen(function* () {
+    const info = yield* fs.lstat(file).pipe(exports_Effect.catch((error) => gone(error) ? exports_Effect.succeed(undefined) : exports_Effect.fail(writeError2(error, file))));
+    if (info === undefined || info.type !== "File")
+      return;
+    return { name, mtimeMs: exports_Option.match(info.mtime, { onNone: () => nowMs, onSome: (date) => date.getTime() }) };
+  });
+}
+function removeDiff(stateDir, file) {
+  return removeInside(stateDir, file).pipe(exports_Effect.mapError((error) => writeError2(error, file)), exports_Effect.asVoid);
+}
+function gone(error) {
+  return error.reason._tag === "NotFound";
+}
+function writeError2(error, file) {
+  return new VaultWriteError({ message: error.message, path: file });
 }
 
 // src/path/parent-dir.ts
@@ -43262,17 +43869,17 @@ function relatedScore(current, other) {
 
 // src/memory/file-lens.ts
 var NO_PR_SCOPES = [];
-function fileLens(document, docs, currentFiles, repo, today, prScopes = NO_PR_SCOPES) {
+function fileLens(document, docs, currentFiles, owner, repo, today, prScopes = NO_PR_SCOPES) {
   if (document === null)
     return { fileRules: [], fileDecisions: [] };
-  const files = filesByPr(docs, repo);
+  const files = filesByPr(docs, owner, repo);
   const rules = matchingRules(document, files, currentFiles, today);
   return { fileRules: rules, fileDecisions: matchingDecisions(document, files, currentFiles, prScopes) };
 }
-function filesByPr(docs, repo) {
+function filesByPr(docs, owner, repo) {
   const files = new Map;
   for (const doc of docs) {
-    if (doc.repo !== repo)
+    if (!sameProject(doc.owner, doc.repo, owner, repo))
       continue;
     files.set(doc.number, (doc.files ?? []).map((file) => file.path));
   }
@@ -43335,11 +43942,11 @@ function matchingDecisions(document, files, currentFiles, prScopes) {
 }
 function decisionKept(decision, files, currentFiles, prScopes) {
   const decisionScopes = nonEmpty(decision.scopes ?? []);
-  const wanted = nonEmpty(prScopes);
+  const wanted2 = nonEmpty(prScopes);
   const source = files.get(decision.pr) ?? [];
-  const shared = decisionScopes.some((scope3) => wanted.includes(scope3));
+  const shared = decisionScopes.some((scope3) => wanted2.includes(scope3));
   const exact = sharesFile(currentFiles, source);
-  if (wanted.length > 0 && decisionScopes.length > 0 && !shared && !exact)
+  if (wanted2.length > 0 && decisionScopes.length > 0 && !shared && !exact)
     return false;
   return relatedScore(currentFiles, source) > 0 || shared;
 }
@@ -43347,13 +43954,13 @@ function nonEmpty(scopes) {
   return scopes.filter((scope3) => scope3 !== "");
 }
 function sharesFile(current, source) {
-  const wanted = new Set(current);
-  return source.some((file) => wanted.has(file));
+  const wanted2 = new Set(current);
+  return source.some((file) => wanted2.has(file));
 }
 
 // src/memory/my-voice.ts
-function myVoice(docs, repo, number3) {
-  const lines = docs.flatMap((doc) => doc.repo === repo && doc.number !== number3 ? newestLine(doc) : []);
+function myVoice(docs, owner, repo, number3) {
+  const lines = docs.flatMap((doc) => sameProject(doc.owner, doc.repo, owner, repo) && doc.number !== number3 ? newestLine(doc) : []);
   lines.sort((left, right) => right.at.localeCompare(left.at) || right.pr - left.pr);
   return lines.slice(0, VOICE_LIMIT).map((line) => ({ pr: line.pr, body: line.body }));
 }
@@ -43429,9 +44036,9 @@ var INDEX_NAME = "index.md";
 var CONFLICT_COPY = / \d\.md$/u;
 var FALLBACK_DAY = "1970-01-01";
 var NO_MTIME = 0;
-function readVaultNote(fs, path20, vaultDir, relative) {
+function readVaultNote(fs, path23, vaultDir, relative) {
   return exports_Effect.gen(function* () {
-    const file = path20.join(vaultDir, ...relative.split("/"));
+    const file = path23.join(vaultDir, ...relative.split("/"));
     const text = yield* fs.readFileString(file).pipe(exports_Effect.catch(() => exports_Effect.succeed(null)));
     if (text === null)
       return null;
@@ -43440,23 +44047,23 @@ function readVaultNote(fs, path20, vaultDir, relative) {
     return { path: relative, text, date, scopes: meta.scopes ?? [] };
   });
 }
-function notesInDir(fs, path20, vaultDir, relativeDir) {
+function notesInDir(fs, path23, vaultDir, relativeDir) {
   return exports_Effect.gen(function* () {
-    const directory = path20.join(vaultDir, ...relativeDir.split("/"));
-    const names = yield* newestNames(fs, path20, directory);
+    const directory = path23.join(vaultDir, ...relativeDir.split("/"));
+    const names = yield* newestNames(fs, path23, directory);
     const notes = [];
     for (const name of names) {
-      const note = yield* readVaultNote(fs, path20, vaultDir, `${relativeDir}/${name}`);
+      const note = yield* readVaultNote(fs, path23, vaultDir, `${relativeDir}/${name}`);
       if (note !== null)
         notes.push(note);
     }
     return notes;
   });
 }
-function newestNames(fs, path20, directory) {
+function newestNames(fs, path23, directory) {
   return exports_Effect.gen(function* () {
     const names = yield* listed(fs, directory);
-    const ranked = yield* exports_Effect.all(names.map((name) => stamped(fs, path20.join(directory, name), name)));
+    const ranked = yield* exports_Effect.all(names.map((name) => stamped(fs, path23.join(directory, name), name)));
     return [...ranked].sort(byNewestStamp).slice(0, NOTE_SCAN_LIMIT).map((entry) => entry.name);
   });
 }
@@ -43495,6 +44102,9 @@ function hasWholeWord(text, term) {
   }
   return false;
 }
+function hasWholeWordFold(text, term) {
+  return hasWholeWord(asciiLower(text), asciiLower(term));
+}
 function bounded3(text, start, end3) {
   return edge(text, start - 1) && edge(text, end3);
 }
@@ -43517,14 +44127,6 @@ function scopePaths(scopes) {
   }
   return paths;
 }
-function mentionTerms(key5, scopes) {
-  const terms = [];
-  if (key5.length > 0)
-    terms.push(key5);
-  for (const scope3 of scopePaths(scopes))
-    terms.push(scope3);
-  return terms;
-}
 function chooseSessions(logs, prScopes) {
   const ordered2 = [...logs].sort(byNewest2);
   const apps = scopePaths(prScopes);
@@ -43542,33 +44144,77 @@ function sessionScope(log2, prScopes) {
   }
   return log2.scopes.find((scope3) => scope3 !== "") ?? "";
 }
-function chooseDecisions(local, vault, terms, scopes, limit) {
-  const matched = vault.filter((note) => mentions2(note.text, terms));
-  return ranked([...local, ...matched], scopes, "decision", limit);
+function chooseDecisions(local, vault, target, limit) {
+  const strong = local.map((note) => ({ note, rank: 0 }));
+  return ranked([...strong, ...matched(vault, target)], target.scopes, "decision", limit);
 }
-function selectMentions(notes, terms, scopes, kind, limit) {
-  return ranked(notes.filter((note) => mentions2(note.text, terms)), scopes, kind, limit);
+function selectMentions(notes, target, kind, limit) {
+  return ranked(matched(notes, target), target.scopes, kind, limit);
+}
+function matched(notes, target) {
+  return notes.flatMap((note) => {
+    const rank = mentionRank(note.text, target);
+    return rank === null ? [] : [{ note, rank }];
+  });
+}
+function mentionRank(text, target) {
+  const bare = repoKey(target.repoName);
+  if (target.projectKey.length > 0 && hasWholeWordFold(text, target.projectKey))
+    return 0;
+  if (scopePaths(target.scopes).some((scope3) => hasWholeWordFold(text, scope3)))
+    return 0;
+  if (bare.length === 0 || !hasWholeWordFold(text, bare))
+    return null;
+  if (mentionsOtherOwner(asciiLower(text), bare, target.projectKey))
+    return null;
+  return 1;
+}
+function mentionsOtherOwner(text, bare, project) {
+  const needle = `/${bare}`;
+  let from = 0;
+  while (from <= text.length) {
+    const at = text.indexOf(needle, from);
+    if (at < 0)
+      return false;
+    const token = ownerToken(text, at, bare);
+    if (token.length > 0 && token !== project && hasWholeWord(text, token))
+      return true;
+    from = at + 1;
+  }
+  return false;
+}
+function ownerToken(text, slash, bare) {
+  let start = slash;
+  while (start > 0 && isSegmentChar(text[start - 1]))
+    start -= 1;
+  const owner = text.slice(start, slash);
+  if (repoKey(owner) !== owner)
+    return "";
+  return `${owner}/${bare}`;
+}
+function isSegmentChar(char) {
+  return char !== undefined && /[a-z0-9._-]/u.test(char);
+}
+function byNewest2(left, right) {
+  return right.date.localeCompare(left.date) || left.path.localeCompare(right.path);
 }
 function ranked(notes, scopes, kind, limit) {
-  return [...notes].sort(byNewest2).slice(0, limit).map((note) => ({
-    path: note.path,
+  return [...notes].sort(byRank).slice(0, limit).map((item) => ({
+    path: item.note.path,
     kind,
-    scope: matchedScope(note.text, scopes),
-    date: note.date
+    scope: matchedScope(item.note.text, scopes),
+    date: item.note.date
   }));
-}
-function mentions2(text, terms) {
-  return terms.some((term) => hasWholeWord(text, term));
 }
 function matchedScope(text, scopes) {
   for (const scope3 of scopePaths(scopes)) {
-    if (hasWholeWord(text, scope3))
+    if (hasWholeWordFold(text, scope3))
       return scope3;
   }
   return "";
 }
-function byNewest2(left, right) {
-  return right.date.localeCompare(left.date) || left.path.localeCompare(right.path);
+function byRank(left, right) {
+  return left.rank - right.rank || right.note.date.localeCompare(left.note.date) || left.note.path.localeCompare(right.note.path);
 }
 
 // src/memory/project-notes.ts
@@ -43578,27 +44224,28 @@ var SESSIONS_DIR = "sessions";
 var PROJECT_DECISIONS_DIR = "decisions";
 var VAULT_DECISIONS_DIR = "30-Decisions";
 var ATOMS_DIR = "40-Atoms";
-function projectNotes(vaultDir, repo, scopes) {
+function projectNotes(vaultDir, owner, repo, scopes) {
   return exports_Effect.gen(function* () {
     const fs = yield* exports_FileSystem.FileSystem;
-    const path20 = yield* exports_Path.Path;
-    const key5 = repoKey(repo);
-    const root = `${PROJECTS_DIR}/${key5}`;
+    const path23 = yield* exports_Path.Path;
+    const ownerKey = repoKey(owner);
+    const repoSegment = repoKey(repo);
+    const root = `${PROJECTS_DIR}/${ownerKey}/${repoSegment}`;
+    const target = { projectKey: projectKey(owner, repo), repoName: repo, scopes };
     const notes = [];
-    yield* pushExisting(notes, fs, path20, vaultDir, `${root}/${README_FILE}`, "project", "");
+    yield* pushExisting(notes, fs, path23, vaultDir, `${root}/${README_FILE}`, "project", "");
     for (const scope3 of scopePaths(scopes).slice(0, SCOPE_NOTE_LIMIT)) {
-      yield* pushExisting(notes, fs, path20, vaultDir, scopeReadme(root, scope3), "scope", scope3);
+      yield* pushExisting(notes, fs, path23, vaultDir, scopeReadme(root, scope3), "scope", scope3);
     }
-    const sessions = yield* sessionNotes(fs, path20, vaultDir, key5, scopes);
-    const terms = mentionTerms(key5, scopes);
-    const decisions = yield* decisionNotes(fs, path20, vaultDir, root, scopes, terms);
-    const atoms = yield* mentioned(fs, path20, vaultDir, [ATOMS_DIR], terms, scopes, "atom", ATOM_NOTE_LIMIT);
+    const sessions = yield* sessionNotes(fs, path23, vaultDir, root, scopes);
+    const decisions = yield* decisionNotes(fs, path23, vaultDir, root, target);
+    const atoms = yield* mentioned(fs, path23, vaultDir, [ATOMS_DIR], target, "atom", ATOM_NOTE_LIMIT);
     return [...notes, ...sessions, ...decisions, ...atoms].slice(0, PROJECT_NOTE_LIMIT);
   });
 }
-function pushExisting(notes, fs, path20, vaultDir, relative, kind, scope3) {
+function pushExisting(notes, fs, path23, vaultDir, relative, kind, scope3) {
   return exports_Effect.gen(function* () {
-    const note = yield* readVaultNote(fs, path20, vaultDir, relative);
+    const note = yield* readVaultNote(fs, path23, vaultDir, relative);
     if (note === null)
       return;
     notes.push({ path: relative, kind, scope: scope3, date: note.date });
@@ -43607,37 +44254,37 @@ function pushExisting(notes, fs, path20, vaultDir, relative, kind, scope3) {
 function scopeReadme(root, scope3) {
   return `${root}/${SCOPES_DIR}/${scope3}/${README_FILE}`;
 }
-function decisionNotes(fs, path20, vaultDir, root, scopes, terms) {
+function decisionNotes(fs, path23, vaultDir, root, target) {
   return exports_Effect.gen(function* () {
-    const local = yield* notesInDir(fs, path20, vaultDir, `${root}/${PROJECT_DECISIONS_DIR}`);
-    const vault = yield* notesInDir(fs, path20, vaultDir, VAULT_DECISIONS_DIR);
-    return chooseDecisions(local, vault, terms, scopes, DECISION_NOTE_LIMIT);
+    const local = yield* notesInDir(fs, path23, vaultDir, `${root}/${PROJECT_DECISIONS_DIR}`);
+    const vault = yield* notesInDir(fs, path23, vaultDir, VAULT_DECISIONS_DIR);
+    return chooseDecisions(local, vault, target, DECISION_NOTE_LIMIT);
   });
 }
-function sessionNotes(fs, path20, vaultDir, key5, scopes) {
+function sessionNotes(fs, path23, vaultDir, root, scopes) {
   return exports_Effect.gen(function* () {
-    const logs = yield* notesInDir(fs, path20, vaultDir, `${PROJECTS_DIR}/${key5}/${SESSIONS_DIR}`);
+    const logs = yield* notesInDir(fs, path23, vaultDir, `${root}/${SESSIONS_DIR}`);
     return chooseSessions(logs, scopes).map((log2) => sessionNote(log2, scopes));
   });
 }
 function sessionNote(log2, scopes) {
   return { path: log2.path, kind: "session", scope: sessionScope(log2, scopes), date: log2.date };
 }
-function mentioned(fs, path20, vaultDir, directories, terms, scopes, kind, limit) {
+function mentioned(fs, path23, vaultDir, directories, target, kind, limit) {
   return exports_Effect.gen(function* () {
     const collected = [];
     for (const directory of directories) {
-      const found = yield* notesInDir(fs, path20, vaultDir, directory);
+      const found = yield* notesInDir(fs, path23, vaultDir, directory);
       for (const note of found)
         collected.push(note);
     }
-    return selectMentions(collected, terms, scopes, kind, limit);
+    return selectMentions(collected, target, kind, limit);
   });
 }
 
 // src/memory/read-lens.ts
-function readRepoLens(vaultDir, repo) {
-  const file = lensJsonFile(vaultDir, repo);
+function readRepoLens(vaultDir, project) {
+  const file = lensJsonFile(vaultDir, project);
   return exports_Effect.gen(function* () {
     const fs = yield* exports_FileSystem.FileSystem;
     const logger = yield* VaultLogger;
@@ -43683,8 +44330,8 @@ function parseLens(text) {
 }
 
 // src/memory/recent-feedback.ts
-function recentFeedback(vaultDir, repo, today, lens) {
-  return exports_Effect.map(feedbackHits(vaultDir, repo), (hits) => selectFeedback(hits, lens, today));
+function recentFeedback(vaultDir, owner, repo, today, lens) {
+  return exports_Effect.map(feedbackHits(vaultDir, owner, repo), (hits) => selectFeedback(hits, lens, today));
 }
 function selectFeedback(hits, lens, today) {
   const kept = hits.filter((hit) => recentSection(hit.date, today) && unabsorbed(hit, lens));
@@ -43704,26 +44351,26 @@ function unabsorbed(hit, lens) {
     return true;
   return hit.mtimeMs > lens.mtimeMs;
 }
-function feedbackHits(vaultDir, repo) {
+function feedbackHits(vaultDir, owner, repo) {
   return exports_Effect.gen(function* () {
     const fs = yield* exports_FileSystem.FileSystem;
-    const path20 = yield* exports_Path.Path;
-    const directory = path20.join(vaultDir, PROJECTS_DIR, repoKey(repo), REVIEWS_DIR);
+    const path23 = yield* exports_Path.Path;
+    const directory = path23.join(vaultDir, PROJECTS_DIR, repoKey(owner), repoKey(repo), REVIEWS_DIR);
     const names = yield* namesOrNone(fs, directory);
     const hits = [];
     for (const name of names) {
-      const pr = briefNumber(repo, name);
+      const pr = briefNumber(owner, repo, name);
       if (pr === null)
         continue;
-      const found = yield* hitsInFile(fs, path20.join(directory, name), pr);
+      const found = yield* hitsInFile(fs, path23.join(directory, name), pr);
       for (const hit of found)
         hits.push(hit);
     }
     return hits;
   });
 }
-function briefNumber(repo, name) {
-  const prefix3 = `${repoKey(repo)}-pr-`;
+function briefNumber(owner, repo, name) {
+  const prefix3 = `${flatKey(owner, repo)}-pr-`;
   const suffix = "-brief.md";
   if (!name.startsWith(prefix3) || !name.endsWith(suffix))
     return null;
@@ -43765,16 +44412,17 @@ function loadContextMemory(vaultDir, record2, docs, scopes) {
   return exports_Effect.gen(function* () {
     const nowMs = yield* exports_Clock.currentTimeMillis;
     const today = new Date(nowMs).toISOString().slice(0, 10);
-    const lens = yield* readRepoLens(vaultDir, record2.repo);
-    const feedback = yield* recentFeedback(vaultDir, record2.repo, today, lens);
+    const project = projectKey(record2.owner, record2.repo);
+    const lens = yield* readRepoLens(vaultDir, project);
+    const feedback = yield* recentFeedback(vaultDir, record2.owner, record2.repo, today, lens);
     const files = record2.files.map((file) => file.path);
-    const overlap = fileLens(lens?.document ?? null, docs, files, record2.repo, today, scopes);
-    const notes = yield* projectNotes(vaultDir, record2.repo, scopes);
+    const overlap = fileLens(lens?.document ?? null, docs, files, record2.owner, record2.repo, today, scopes);
+    const notes = yield* projectNotes(vaultDir, record2.owner, record2.repo, scopes);
     return {
       recentFeedback: feedback,
       fileRules: overlap.fileRules,
       fileDecisions: overlap.fileDecisions,
-      myVoice: myVoice(docs, record2.repo, record2.number),
+      myVoice: myVoice(docs, record2.owner, record2.repo, record2.number),
       projectNotes: notes
     };
   });
@@ -43816,7 +44464,7 @@ function rankRelated(current, others) {
   const currentFiles = (current.files ?? []).map((file) => file.path);
   const currentSet = new Set(currentFiles);
   const ranked2 = others.flatMap((other) => {
-    if (other.repo !== current.repo || other.number === current.number)
+    if (!sameProject(other.owner, other.repo, current.owner, current.repo) || other.number === current.number)
       return [];
     const files = (other.files ?? []).map((file) => file.path);
     const overlap = relatedScore(currentFiles, files);
@@ -43824,7 +44472,7 @@ function rankRelated(current, others) {
       return [];
     const shared = new Set(files.filter((file) => currentSet.has(file)));
     return [{
-      path: noteRelativePath(other.repo, other.number),
+      path: noteRelativePath(other.owner, other.repo, other.number),
       pr: other.number,
       overlap,
       myVerdict: other.myVerdict ?? "NONE",
@@ -43930,36 +44578,58 @@ function parseDoc(text) {
 function readHarvestDocs(stateDir) {
   return exports_Effect.gen(function* () {
     const fs = yield* exports_FileSystem.FileSystem;
-    const path20 = yield* exports_Path.Path;
-    const directory = path20.join(stateDir, "harvest");
+    const path23 = yield* exports_Path.Path;
+    const directory = path23.join(stateDir, "harvest");
     const exists3 = yield* fs.exists(directory).pipe(exports_Effect.mapError((error) => new VaultWriteError({ message: error.message, path: directory })));
     if (!exists3)
       return [];
-    const names = yield* fs.readDirectory(directory).pipe(exports_Effect.mapError((error) => new VaultWriteError({ message: error.message, path: directory })));
+    if (!(yield* isRealDirectory(directory)))
+      return [];
     const docs = [];
-    for (const name of names) {
-      if (!name.endsWith(".json"))
-        continue;
-      const text = yield* fs.readFileString(path20.join(directory, name)).pipe(exports_Effect.mapError((error) => new VaultWriteError({ message: error.message, path: name })));
-      const parsed2 = parseDoc(text);
-      const decoded2 = yield* exports_Schema.decodeUnknownEffect(HarvestedPr2)(parsed2).pipe(exports_Effect.option);
-      if (decoded2._tag === "Some")
-        docs.push(decoded2.value);
+    for (const owner of yield* realOwnerNames(directory)) {
+      const ownerDir = path23.join(directory, owner);
+      const ownerReal = yield* fs.realPath(ownerDir).pipe(exports_Effect.mapError((error) => new VaultWriteError({ message: error.message, path: ownerDir })));
+      const names = yield* fs.readDirectory(ownerDir).pipe(exports_Effect.mapError((error) => new VaultWriteError({ message: error.message, path: ownerDir })));
+      for (const name of names) {
+        if (!name.endsWith(".json"))
+          continue;
+        const decoded2 = yield* readOne2(fs, ownerReal, path23.join(ownerDir, name));
+        if (decoded2 !== undefined)
+          docs.push(decoded2);
+      }
     }
     return docs;
+  });
+}
+function readOne2(fs, ownerReal, file) {
+  return exports_Effect.gen(function* () {
+    if (!(yield* fileInside2(fs, ownerReal, file)))
+      return;
+    const text = yield* fs.readFileString(file).pipe(exports_Effect.mapError((error) => new VaultWriteError({ message: error.message, path: file })));
+    const decoded2 = yield* exports_Schema.decodeUnknownEffect(HarvestedPr2)(parseDoc(text)).pipe(exports_Effect.option);
+    return decoded2._tag === "Some" ? decoded2.value : undefined;
+  });
+}
+function fileInside2(fs, ownerReal, file) {
+  return exports_Effect.gen(function* () {
+    const info = yield* fs.lstat(file).pipe(exports_Effect.mapError((error) => new VaultWriteError({ message: error.message, path: file })));
+    if (info.type !== "File")
+      return false;
+    const real = yield* fs.realPath(file).pipe(exports_Effect.mapError((error) => new VaultWriteError({ message: error.message, path: file })));
+    return isPathInside(ownerReal, real);
   });
 }
 
 // src/vault/atomic-write.ts
 import { randomUUID as randomUUID3 } from "node:crypto";
-function vaultError(error, path20) {
-  return new VaultWriteError({ message: error.message, path: path20 });
+function vaultError(error, path23) {
+  return new VaultWriteError({ message: error.message, path: path23 });
 }
-function atomicWrite2(fs, path20, target, content) {
+function atomicWrite2(fs, path23, target, content) {
   return exports_Effect.gen(function* () {
-    const directory = path20.dirname(target);
+    const directory = path23.dirname(target);
     yield* fs.makeDirectory(directory, { recursive: true }).pipe(exports_Effect.mapError((error) => vaultError(error, directory)));
-    const temporary = path20.join(directory, `.${path20.basename(target)}.${process.pid}.${randomUUID3()}.tmp`);
+    const temporary = path23.join(directory, `.${path23.basename(target)}.${process.pid}.${randomUUID3()}.tmp`);
     yield* fs.writeFileString(temporary, content).pipe(exports_Effect.mapError((error) => vaultError(error, temporary)), exports_Effect.tapError(() => fs.remove(temporary).pipe(exports_Effect.ignore)));
     yield* fs.rename(temporary, target).pipe(exports_Effect.mapError((error) => vaultError(error, target)), exports_Effect.tapError(() => fs.remove(temporary).pipe(exports_Effect.ignore)));
   });
@@ -44010,45 +44680,104 @@ function parseJson7(text) {
     return;
   }
 }
+function currentLayout(value3) {
+  return value3 === REVIEW_SYNC_LAYOUT;
+}
+function dropped(login) {
+  return { lastSyncedAt: undefined, login, retry: new Map, hashes: new Map };
+}
+function fromObject(parsed2) {
+  const login = typeof parsed2["login"] === "string" ? parsed2["login"] : undefined;
+  if (!currentLayout(parsed2["layout"]))
+    return { sync: dropped(login), resetLens: true };
+  const hashes = stringMap(parsed2["hashes"]) ?? new Map;
+  const retry5 = numberMap(parsed2["retry"]) ?? new Map;
+  const lastSyncedAt = typeof parsed2["lastSyncedAt"] === "string" ? parsed2["lastSyncedAt"] : undefined;
+  return { sync: { lastSyncedAt, login, retry: retry5, hashes }, resetLens: false };
+}
 function readReviewSync(stateDir) {
   return exports_Effect.gen(function* () {
     const fs = yield* exports_FileSystem.FileSystem;
-    const path20 = yield* exports_Path.Path;
-    const text = yield* readOptional2(fs, path20.join(stateDir, STATE_FILE_NAME));
+    const path23 = yield* exports_Path.Path;
+    const text = yield* readOptional2(fs, path23.join(stateDir, STATE_FILE_NAME));
     if (text === null)
-      return EMPTY;
+      return { sync: EMPTY, resetLens: false };
     const parsed2 = parseJson7(text);
     if (!isObject2(parsed2))
-      return EMPTY;
-    const hashes = stringMap(parsed2["hashes"]) ?? new Map;
-    const retry5 = numberMap(parsed2["retry"]) ?? new Map;
-    const lastSyncedAt = typeof parsed2["lastSyncedAt"] === "string" ? parsed2["lastSyncedAt"] : undefined;
-    const login = typeof parsed2["login"] === "string" ? parsed2["login"] : undefined;
-    return { lastSyncedAt, login, retry: retry5, hashes };
+      return { sync: EMPTY, resetLens: false };
+    return fromObject(parsed2);
   });
 }
 function writeReviewSync(stateDir, sync6) {
   return exports_Effect.gen(function* () {
     const fs = yield* exports_FileSystem.FileSystem;
-    const path20 = yield* exports_Path.Path;
+    const path23 = yield* exports_Path.Path;
     const body = {
+      layout: REVIEW_SYNC_LAYOUT,
       lastSyncedAt: sync6.lastSyncedAt ?? "",
       login: sync6.login ?? "",
       retry: Object.fromEntries(sync6.retry),
       hashes: Object.fromEntries(sync6.hashes)
     };
-    yield* atomicWrite2(fs, path20, path20.join(stateDir, STATE_FILE_NAME), `${JSON.stringify(body)}
+    yield* atomicWrite2(fs, path23, path23.join(stateDir, STATE_FILE_NAME), `${JSON.stringify(body)}
 `);
   });
 }
 
+// src/state/clear-lens.ts
+var LENS_DIR = "lens";
+var PENDING_FILE2 = "pending.txt";
+var ATTEMPTS_FILE2 = "attempts.json";
+function clearLensState(stateDir) {
+  return exports_Effect.gen(function* () {
+    const fs = yield* exports_FileSystem.FileSystem;
+    const path23 = yield* exports_Path.Path;
+    const lens = path23.join(stateDir, LENS_DIR);
+    if (!(yield* isRealDirectory(lens)))
+      return;
+    for (const name of yield* namesOrNone(fs, lens)) {
+      yield* clearEntry(fs, stateDir, lens, name);
+    }
+  });
+}
+function clearEntry(fs, stateDir, lens, name) {
+  return exports_Effect.gen(function* () {
+    const path23 = yield* exports_Path.Path;
+    const full = path23.join(lens, name);
+    if (isRootState(name)) {
+      yield* removeStateFile(stateDir, full);
+      return;
+    }
+    const info = yield* fs.lstat(full).pipe(exports_Effect.option);
+    if (info._tag !== "Some" || info.value.type !== "Directory" || !isOwnerDir(name))
+      return;
+    for (const child of yield* namesOrNone(fs, full)) {
+      if (!isBatch(child))
+        continue;
+      yield* removeStateFile(stateDir, path23.join(full, child));
+    }
+  });
+}
+function isRootState(name) {
+  return name === PENDING_FILE2 || name === ATTEMPTS_FILE2 || isBatch(name);
+}
+function isBatch(name) {
+  return name.endsWith(".in.json") || name.endsWith(".out.json");
+}
+function removeStateFile(stateDir, file) {
+  return removeInside(stateDir, file).pipe(exports_Effect.mapError((error) => writeError3(error, file)), exports_Effect.asVoid);
+}
+function writeError3(error, file) {
+  return new VaultWriteError({ message: error.message, path: file });
+}
+
 // src/run/brief-meta.ts
-function writeBriefMeta(fs, path20, stateDir, record2, code) {
-  const owner = repoKey(record2.owner);
-  const key5 = repoKey(record2.repo);
-  if (owner.length === 0 || key5.length === 0)
+function writeBriefMeta(fs, path23, stateDir, record2, code) {
+  const key5 = projectKey(record2.owner, record2.repo);
+  const parts2 = parseProjectKey(key5);
+  if (parts2 === null)
     return exports_Effect.void;
-  const target = path20.join(stateDir, "briefs", owner, `${key5}-${record2.number}.meta.json`);
+  const target = path23.join(stateDir, "briefs", parts2.owner, `${parts2.repo}-${record2.number}.meta.json`);
   const scopes = code === null ? [] : code.scopes.map((scope3) => scope3.path).filter((scope3) => scope3.length > 0);
   const body = `${JSON.stringify({
     repo: `${record2.owner}/${record2.repo}`,
@@ -44058,47 +44787,51 @@ function writeBriefMeta(fs, path20, stateDir, record2, code) {
     scopes
   })}
 `;
-  return atomicWrite2(fs, path20, target, body);
+  return atomicWrite2(fs, path23, target, body);
 }
 
 // src/run/cleanup-brief-meta.ts
 function cleanupBriefMeta(stateDir, nowMs) {
   return exports_Effect.gen(function* () {
     const fs = yield* exports_FileSystem.FileSystem;
-    const path20 = yield* exports_Path.Path;
-    const briefs = path20.join(stateDir, "briefs");
-    const owners = yield* names(fs, briefs);
-    for (const owner of owners)
-      yield* cleanOwner(fs, path20, path20.join(briefs, owner), nowMs);
-  });
-}
-function cleanOwner(fs, path20, dir, nowMs) {
-  return exports_Effect.gen(function* () {
-    for (const name of yield* names(fs, dir)) {
-      if (!name.endsWith(".meta.json"))
-        continue;
-      const file = path20.join(dir, name);
-      if (yield* older(fs, file, nowMs))
-        yield* removeFile(fs, file);
+    const path23 = yield* exports_Path.Path;
+    const briefs = path23.join(stateDir, "briefs");
+    if (!(yield* isRealDirectory(briefs)))
+      return;
+    for (const owner of yield* realOwnerNames(briefs)) {
+      yield* cleanOwner2(fs, path23, stateDir, path23.join(briefs, owner), nowMs);
     }
   });
 }
-function names(fs, dir) {
-  return namesOrNone(fs, dir);
+function cleanOwner2(fs, path23, stateDir, dir, nowMs) {
+  return exports_Effect.gen(function* () {
+    for (const name of yield* namesOrNone(fs, dir)) {
+      if (!name.endsWith(".meta.json"))
+        continue;
+      const file = path23.join(dir, name);
+      if (yield* older(fs, file, nowMs))
+        yield* removeMeta(stateDir, file);
+    }
+  });
 }
 function older(fs, file, nowMs) {
-  return fs.stat(file).pipe(exports_Effect.map((info) => exports_Option.match(info.mtime, {
-    onNone: () => false,
-    onSome: (mtime) => nowMs - mtime.getTime() > BRIEF_DIFF_MS
-  })), exports_Effect.catch((error) => gone(error) ? exports_Effect.succeed(false) : exports_Effect.fail(writeError2(error, file))));
+  return exports_Effect.gen(function* () {
+    const info = yield* fs.lstat(file).pipe(exports_Effect.catch((error) => gone2(error) ? exports_Effect.succeed(undefined) : exports_Effect.fail(writeError4(error, file))));
+    if (info === undefined || info.type !== "File")
+      return false;
+    return exports_Option.match(info.mtime, {
+      onNone: () => false,
+      onSome: (mtime) => nowMs - mtime.getTime() > BRIEF_DIFF_MS
+    });
+  });
 }
-function removeFile(fs, file) {
-  return fs.remove(file).pipe(exports_Effect.catch((error) => gone(error) ? exports_Effect.void : exports_Effect.fail(writeError2(error, file))));
+function removeMeta(stateDir, file) {
+  return removeInside(stateDir, file).pipe(exports_Effect.mapError((error) => writeError4(error, file)), exports_Effect.asVoid);
 }
-function gone(error) {
+function gone2(error) {
   return error.reason._tag === "NotFound";
 }
-function writeError2(error, file) {
+function writeError4(error, file) {
   return new VaultWriteError({ message: error.message, path: file });
 }
 
@@ -44231,6 +44964,8 @@ function memorySection(input) {
     notePath: input.notePath,
     briefPath: input.briefPath,
     lensPath: input.lensPath,
+    projectKey: projectKey(input.pr.owner, input.pr.repo),
+    flatKey: flatKey(input.pr.owner, input.pr.repo),
     related: input.related,
     recentFeedback: input.recentFeedback,
     fileRules: input.fileRules,
@@ -44325,17 +45060,17 @@ function byTime(reviews) {
 function byCreated(comments) {
   return [...comments].sort((left, right) => compareText(left.createdAt, right.createdAt) || compareText(left.url, right.url));
 }
-function renameComment(comment, names2, scrub) {
-  const body = replaceMentions(scrub(comment.body), names2.mention);
-  const author = comment.author === null ? null : { login: names2.rename(comment.author), typename: comment.author.typename };
+function renameComment(comment, names, scrub) {
+  const body = replaceMentions(scrub(comment.body), names.mention);
+  const author = comment.author === null ? null : { login: names.rename(comment.author), typename: comment.author.typename };
   return { ...comment, author, body, diffHunk: comment.diffHunk === null ? null : scrub(comment.diffHunk) };
 }
-function renameThread(thread, names2, scrub) {
-  return { ...thread, comments: thread.comments.map((comment) => renameComment(comment, names2, scrub)) };
+function renameThread(thread, names, scrub) {
+  return { ...thread, comments: thread.comments.map((comment) => renameComment(comment, names, scrub)) };
 }
 function pseudonymize(pr, me, ignore5, scrub) {
-  const names2 = nameMap(pr, me, ignore5);
-  const hide = (text) => replaceMentions(scrub(text), names2.mention);
+  const names = nameMap(pr, me, ignore5);
+  const hide = (text) => replaceMentions(scrub(text), names.mention);
   return {
     ...pr,
     title: hide(pr.title),
@@ -44343,11 +45078,11 @@ function pseudonymize(pr, me, ignore5, scrub) {
     authorLogin: "author",
     reviews: pr.reviews.map((review) => ({
       ...review,
-      author: review.author === null ? null : { login: names2.rename(review.author), typename: review.author.typename },
+      author: review.author === null ? null : { login: names.rename(review.author), typename: review.author.typename },
       body: hide(review.body)
     })),
-    threads: pr.threads.map((thread) => renameThread(thread, names2, scrub)),
-    issueComments: pr.issueComments.map((comment) => renameComment(comment, names2, scrub))
+    threads: pr.threads.map((thread) => renameThread(thread, names, scrub)),
+    issueComments: pr.issueComments.map((comment) => renameComment(comment, names, scrub))
   };
 }
 
@@ -44617,7 +45352,7 @@ function renderFrontmatter(pr, activity) {
     "---",
     `title: ${title}`,
     "type: pr-review",
-    `project: ${yamlScalar(pr.repo)}`,
+    `project: ${yamlScalar(projectKey(pr.owner, pr.repo))}`,
     `repo: ${yamlScalar(`${pr.owner}/${pr.repo}`)}`,
     `pr: ${pr.number}`,
     `url: ${yamlScalar(pr.url)}`,
@@ -44637,7 +45372,7 @@ function renderHeading(pr) {
   return `# PR #${pr.number}: ${oneLine2(pr.title)}`;
 }
 function renderMeta(pr, briefExists) {
-  const brief = briefExists ? `[[${pr.repo}-pr-${pr.number}-brief|brief]] ${MID_DOT} ` : "";
+  const brief = briefExists ? `[[${flatKey(pr.owner, pr.repo)}-pr-${pr.number}-brief|brief]] ${MID_DOT} ` : "";
   const stats = `+${pr.additions} ${MINUS}${pr.deletions} in ${pr.changedFiles} files`;
   return `${brief}${stats} ${MID_DOT} ${pr.state}`;
 }
@@ -44793,13 +45528,13 @@ function renderHarvested(doc, briefExists) {
 }
 
 // src/vault/write-pull.ts
-function writePull(fs, path20, vaultDir, stateDir, doc, note) {
-  const notePath = path20.join(vaultDir, ...noteRelativePath(doc.repo, doc.number).split("/"));
-  const jsonPath = path20.join(stateDir, "harvest", harvestJsonName(doc.repo, doc.number));
+function writePull(fs, path23, vaultDir, stateDir, doc, note) {
+  const notePath = path23.join(vaultDir, ...noteRelativePath(doc.owner, doc.repo, doc.number).split("/"));
+  const jsonPath = path23.join(stateDir, "harvest", harvestJsonName(doc.owner, doc.repo, doc.number));
   return exports_Effect.gen(function* () {
-    yield* atomicWrite2(fs, path20, jsonPath, `${JSON.stringify(doc)}
+    yield* atomicWrite2(fs, path23, jsonPath, `${JSON.stringify(doc)}
 `);
-    yield* atomicWrite2(fs, path20, notePath, note);
+    yield* atomicWrite2(fs, path23, notePath, note);
   });
 }
 
@@ -44858,7 +45593,7 @@ function learningChanged(hash2, previousHash, modified, previousSyncedAt) {
 }
 function storePr(input, services, key5, record2, doc) {
   return exports_Effect.gen(function* () {
-    const briefPath = services.path.join(input.vaultDir, ...briefRelativePath(record2.repo, record2.number).split("/"));
+    const briefPath = services.path.join(input.vaultDir, ...briefRelativePath(record2.owner, record2.repo, record2.number).split("/"));
     const modified = yield* briefModified(services.fs, briefPath);
     const hash2 = learningHash(doc);
     const changed = learningChanged(hash2, input.previousHash, modified, input.previousSyncedAt);
@@ -44887,17 +45622,17 @@ function processPr(input) {
 function sha72(oid) {
   return oid.slice(0, 7);
 }
-function writeDiff(fs, path20, stateDir, name, text, scrub) {
-  const target = path20.join(stateDir, "briefs", name);
+function writeDiff(fs, path23, stateDir, name, text, scrub) {
+  const target = path23.join(stateDir, "briefs", name);
   const body = scrub(text);
-  return atomicWrite2(fs, path20, target, body).pipe(exports_Effect.as({ path: target, lines: diffLines(body) }));
+  return atomicWrite2(fs, path23, target, body).pipe(exports_Effect.as({ path: target, lines: diffLines(body) }));
 }
-function sinceReview(client, fs, path20, stateDir, record2, oid, scrub) {
+function sinceReview(client, fs, path23, stateDir, record2, oid, scrub) {
   return exports_Effect.gen(function* () {
     const ref = { owner: record2.owner, repo: record2.repo, number: record2.number };
     const compared = yield* client.fetchCompare(ref, oid, record2.headSha);
-    const name = briefStateName(record2.repo, record2.number, `since-${sha72(oid)}.diff`);
-    const diff = yield* writeDiff(fs, path20, stateDir, name, compared.diff, scrub);
+    const name = briefStateName(record2.owner, record2.repo, record2.number, `since-${sha72(oid)}.diff`);
+    const diff = yield* writeDiff(fs, path23, stateDir, name, compared.diff, scrub);
     const index2 = record2.commits.findIndex((commit2) => commit2.oid === oid);
     const commits = index2 >= 0 ? record2.commits.slice(index2 + 1) : record2.commits;
     return {
@@ -44913,9 +45648,12 @@ function runContext(config, ref) {
   return exports_Effect.gen(function* () {
     const client = yield* GithubClient;
     const fs = yield* exports_FileSystem.FileSystem;
-    const path20 = yield* exports_Path.Path;
+    const path23 = yield* exports_Path.Path;
     const scrub = yield* loadScrubber(config.patternsPath);
-    const stored = yield* readReviewSync(config.stateDir);
+    const loaded = yield* readReviewSync(config.stateDir);
+    if (loaded.resetLens)
+      yield* clearLensState(config.stateDir);
+    const stored = loaded.sync;
     const login = yield* client.viewerLogin();
     const processed = yield* processPr({
       ref,
@@ -44932,7 +45670,7 @@ function runContext(config, ref) {
     yield* saveHash(config.stateDir, stored, processed.key, processed.hash, login);
     if (processed.record === null)
       return yield* new GithubApiError({ message: `pull request not found: ${prRefKey(ref)}`, status: 404 });
-    return yield* finishContext(config, client, fs, path20, scrub, login, processed.record, processed.doc);
+    return yield* finishContext(config, client, fs, path23, scrub, login, processed.record, processed.doc);
   });
 }
 function saveHash(stateDir, stored, key5, hash2, login) {
@@ -44948,35 +45686,35 @@ function latestReviewedOid(record2, login) {
     return null;
   return latest.commitOid;
 }
-function headDiff(client, fs, path20, config, record2, scrub) {
+function headDiff(client, fs, path23, config, record2, scrub) {
   return exports_Effect.gen(function* () {
     const ref = { owner: record2.owner, repo: record2.repo, number: record2.number };
     const diffText = yield* client.fetchDiff(ref);
-    const name = briefStateName(record2.repo, record2.number, `${sha72(record2.headSha)}.diff`);
-    return yield* writeDiff(fs, path20, config.stateDir, name, diffText, scrub);
+    const name = briefStateName(record2.owner, record2.repo, record2.number, `${sha72(record2.headSha)}.diff`);
+    return yield* writeDiff(fs, path23, config.stateDir, name, diffText, scrub);
   });
 }
-function sinceMine(client, fs, path20, stateDir, record2, login, scrub) {
+function sinceMine(client, fs, path23, stateDir, record2, login, scrub) {
   const oid = latestReviewedOid(record2, login);
   if (oid === null)
     return exports_Effect.succeed(null);
-  return sinceReview(client, fs, path20, stateDir, record2, oid, scrub);
+  return sinceReview(client, fs, path23, stateDir, record2, oid, scrub);
 }
-function existingLens(fs, path20, vaultDir, repo) {
-  const lens = lensRelativePath(repo);
-  return fs.exists(path20.join(vaultDir, ...lens.split("/"))).pipe(exports_Effect.mapError((error) => new VaultWriteError({ message: error.message, path: lens })), exports_Effect.map((exists3) => exists3 ? lens : null));
+function existingLens(fs, path23, vaultDir, owner, repo) {
+  const lens = lensRelativePath(owner, repo);
+  return fs.exists(path23.join(vaultDir, ...lens.split("/"))).pipe(exports_Effect.mapError((error) => new VaultWriteError({ message: error.message, path: lens })), exports_Effect.map((exists3) => exists3 ? lens : null));
 }
 function realVault(fs, vaultDir) {
   return fs.realPath(vaultDir).pipe(exports_Effect.mapError((error) => new VaultWriteError({ message: error.message, path: vaultDir })));
 }
-function assembleContext(config, fs, path20, login, record2, doc, diff, since) {
+function assembleContext(config, fs, path23, login, record2, doc, diff, since) {
   return exports_Effect.gen(function* () {
     const docs = yield* readHarvestDocs(config.stateDir);
-    const lensPath = yield* existingLens(fs, path20, config.vaultDir, record2.repo);
+    const lensPath = yield* existingLens(fs, path23, config.vaultDir, record2.owner, record2.repo);
     const vaultDir = yield* realVault(fs, config.vaultDir);
     const code = yield* codeFor(config, record2);
     const extra = yield* loadContextMemory(config.vaultDir, record2, docs, code.memoryScopes);
-    yield* writeBriefMeta(fs, path20, config.stateDir, record2, code.code);
+    yield* writeBriefMeta(fs, path23, config.stateDir, record2, code.code);
     return contextDocument({
       code: code.code,
       codeError: code.codeError,
@@ -44984,8 +45722,8 @@ function assembleContext(config, fs, path20, login, record2, doc, diff, since) {
       login,
       ignore: config.ignoreLogins,
       vaultDir,
-      notePath: noteRelativePath(record2.repo, record2.number),
-      briefPath: briefRelativePath(record2.repo, record2.number),
+      notePath: noteRelativePath(record2.owner, record2.repo, record2.number),
+      briefPath: briefRelativePath(record2.owner, record2.repo, record2.number),
       lensPath,
       diff,
       since,
@@ -45006,14 +45744,14 @@ function codeFor(config, record2) {
     maxWorktrees: config.codeMaxWorktrees
   });
 }
-function finishContext(config, client, fs, path20, scrub, login, record2, doc) {
+function finishContext(config, client, fs, path23, scrub, login, record2, doc) {
   return exports_Effect.gen(function* () {
-    const diff = yield* headDiff(client, fs, path20, config, record2, scrub);
-    const since = yield* sinceMine(client, fs, path20, config.stateDir, record2, login, scrub);
+    const diff = yield* headDiff(client, fs, path23, config, record2, scrub);
+    const since = yield* sinceMine(client, fs, path23, config.stateDir, record2, login, scrub);
     const nowMs = yield* exports_Clock.currentTimeMillis;
     yield* cleanupDiffs(config.stateDir, nowMs);
     yield* cleanupBriefMeta(config.stateDir, nowMs);
-    return yield* assembleContext(config, fs, path20, login, record2, doc, diff, since);
+    return yield* assembleContext(config, fs, path23, login, record2, doc, diff, since);
   });
 }
 
@@ -45087,9 +45825,9 @@ function briefRescans(vaultDir, stateDir, lastSyncedAt) {
   return exports_Effect.gen(function* () {
     const docs = yield* readHarvestDocs(stateDir);
     const fs = yield* exports_FileSystem.FileSystem;
-    const path20 = yield* exports_Path.Path;
+    const path23 = yield* exports_Path.Path;
     const logger = yield* VaultLogger;
-    return yield* newerBriefs(docs, vaultDir, previous, fs, path20, logger);
+    return yield* newerBriefs(docs, vaultDir, previous, fs, path23, logger);
   });
 }
 function cursorMs(lastSyncedAt) {
@@ -45098,29 +45836,29 @@ function cursorMs(lastSyncedAt) {
   const parsed2 = Date.parse(lastSyncedAt);
   return Number.isNaN(parsed2) ? null : parsed2;
 }
-function newerBriefs(docs, vaultDir, previous, fs, path20, logger) {
+function newerBriefs(docs, vaultDir, previous, fs, path23, logger) {
   return exports_Effect.gen(function* () {
     const refs = [];
     for (const doc of docs) {
-      const ref = yield* rescanRef(doc, vaultDir, previous, fs, path20, logger);
+      const ref = yield* rescanRef(doc, vaultDir, previous, fs, path23, logger);
       if (ref !== null)
         refs.push(ref);
     }
     return refs;
   });
 }
-function rescanRef(doc, vaultDir, previous, fs, path20, logger) {
+function rescanRef(doc, vaultDir, previous, fs, path23, logger) {
   return exports_Effect.gen(function* () {
     const ref = { owner: doc.owner, repo: doc.repo, number: doc.number };
-    const modified = yield* briefMtime(fs, path20, vaultDir, doc.repo, doc.number);
+    const modified = yield* briefMtime(fs, path23, vaultDir, doc.owner, doc.repo, doc.number);
     if (modified === null || modified <= previous)
       return null;
     yield* logger.log(`rescan ${prRefKey(ref)} brief`);
     return ref;
   });
 }
-function briefMtime(fs, path20, vaultDir, repo, number3) {
-  const target = path20.join(vaultDir, ...briefRelativePath(repo, number3).split("/"));
+function briefMtime(fs, path23, vaultDir, owner, repo, number3) {
+  const target = path23.join(vaultDir, ...briefRelativePath(owner, repo, number3).split("/"));
   return exports_Effect.gen(function* () {
     const exists3 = yield* fs.exists(target).pipe(exports_Effect.catch(() => exports_Effect.succeed(false)));
     if (!exists3)
@@ -45134,7 +45872,7 @@ function briefMtime(fs, path20, vaultDir, repo, number3) {
 
 // src/run/harvest-run.ts
 function isSingle(config) {
-  return config.command._tag === "sync" && config.command.pr !== undefined || config.command._tag === "context";
+  return config.command._tag === "sync" && config.command.pr !== undefined;
 }
 function retryRefs(retry5) {
   const pending = [];
@@ -45146,7 +45884,7 @@ function retryRefs(retry5) {
   return pending;
 }
 function collectRefs(config, login, startMs, endMs, retry5, lastSyncedAt) {
-  const single = config.command._tag === "sync" ? config.command.pr : config.command._tag === "context" ? config.command.pr : undefined;
+  const single = config.command._tag === "sync" ? config.command.pr : undefined;
   if (single !== undefined)
     return exports_Effect.succeed([single]);
   return exports_Effect.gen(function* () {
@@ -45187,7 +45925,10 @@ function prepareHarvest(config) {
     const client = yield* GithubClient;
     const scrub = yield* loadScrubber(config.patternsPath);
     const nowMs = yield* exports_Clock.currentTimeMillis;
-    const stored = yield* readReviewSync(config.stateDir);
+    const loaded = yield* readReviewSync(config.stateDir);
+    if (loaded.resetLens)
+      yield* clearLensState(config.stateDir);
+    const stored = loaded.sync;
     const single = isSingle(config);
     const since = yield* sinceFor(config, stored, nowMs);
     const login = yield* client.viewerLogin();
@@ -45380,8 +46121,8 @@ function queuePull(input) {
 function requested(direct, ref) {
   return direct.has(prRefKey(ref)) ? "direct" : "team";
 }
-function spotsFor(docs, repo) {
-  return hotSpots(docs.flatMap((doc) => doc.repo === repo ? doc.threads.map((thread) => ({ pr: doc.number, path: thread.path })) : []));
+function spotsFor(docs, owner, repo) {
+  return hotSpots(docs.flatMap((doc) => sameProject(doc.owner, doc.repo, owner, repo) ? doc.threads.map((thread) => ({ pr: doc.number, path: thread.path })) : []));
 }
 function reviewPoints(record2) {
   return record2.reviews.map((review) => ({
@@ -45425,7 +46166,7 @@ function keptRow(record2, ref, directKeys, docs) {
     files: record2.files,
     reviews: reviewPoints(record2),
     commits: record2.commits,
-    spots: spotsFor(docs, record2.repo)
+    spots: spotsFor(docs, record2.owner, record2.repo)
   });
 }
 function queueRows(found, fetched, docs) {
@@ -45448,7 +46189,7 @@ function runQueue(config) {
 
 // src/main.ts
 function patternsFile() {
-  return join4(dirname2(fileURLToPath2(import.meta.url)), "..", "shared", "secret-patterns.txt");
+  return join5(dirname2(fileURLToPath2(import.meta.url)), "..", "shared", "secret-patterns.txt");
 }
 function dispatch(config, env) {
   const command = config.command;
@@ -45458,7 +46199,7 @@ function dispatch(config, env) {
   if (command._tag === "post")
     return runPostLive(command.pr, command.event, vaultDir);
   if (command._tag === "context")
-    return runContext(rooted, command.pr);
+    return contextRun(rooted, command.pr);
   if (command._tag === "queue")
     return runQueue(rooted);
   if (command._tag === "lens-prepare") {
@@ -45476,11 +46217,29 @@ function dispatch(config, env) {
   }
   return harvest(rooted);
 }
+function contextRun(config, pr) {
+  if (!isBarePull(pr))
+    return runContext(config, pr);
+  return exports_Effect.gen(function* () {
+    const resolved = yield* resolveBare(pr.number);
+    return yield* runContext(config, resolved);
+  });
+}
+function resolveBare(number3) {
+  return exports_Effect.gen(function* () {
+    const key5 = yield* resolveCwdProjectKey(process.cwd(), liveCwdGit);
+    const parts2 = key5 === null ? null : parseProjectKey(key5);
+    if (parts2 === null) {
+      return yield* new BadArgumentsError({ message: "could not resolve owner/repo from the current directory" });
+    }
+    return { owner: parts2.owner, repo: parts2.repo, number: number3 };
+  });
+}
 function harvestMain(argv, env) {
   return exports_Effect.gen(function* () {
     const args2 = yield* parseArgs([...argv], env);
-    const config = yield* harvestConfig(args2, env, patternsFile());
     const platform = layer11;
+    const config = yield* harvestConfig(args2, env, patternsFile()).pipe(exports_Effect.provide(platform));
     const stateDir = absolutePath(config.stateDir, env);
     const logger = vaultLoggerLive(stateDir).pipe(exports_Layer.provide(platform));
     const lists = IdentityListsLive.pipe(exports_Layer.provide(logger), exports_Layer.provide(platform));

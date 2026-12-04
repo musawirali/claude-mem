@@ -11,7 +11,7 @@ allowed-tools: Bash(node "${CLAUDE_PLUGIN_ROOT}/dist/harvest.mjs" queue *)
 Run:
 
 ```
-node "${CLAUDE_PLUGIN_ROOT}/dist/harvest.mjs" queue --vault "${user_config.vault_dir}" --org "${user_config.github_org}"
+node "${CLAUDE_PLUGIN_ROOT}/dist/harvest.mjs" queue
 ```
 
 It prints JSON: `prs`, each with repo, number, title, author, ages, whether I was asked directly or through a team, size, CI state, changed lines per kind of file, whether I reviewed it before (`reReview`), and my hot spots it touches. On exit 3, tell me to run `gh auth login`. If `node` isn't found (exit 127), the reviewer isn't set up: tell me to run `/vault:pr-setup`. On any other failure, show the stderr and stop.
@@ -33,8 +33,8 @@ One table, then one line:
 ```
 | # | PR | What | Author | Size | Age | CI | Notes |
 |---|----|------|--------|------|-----|----|-------|
-| 1 | shop#1352 | <title, cut to 60 characters> | <author> | +40 −12 (code 30) | 2d | pass | re-review, 2 commits since you asked for changes |
-| 2 | billing-api#6801 | … | … | +410 −90 (migration 60) | 5d | fail | hot spot: src/invoices/sync |
+| 1 | acme/shop#1352 | <title, cut to 60 characters> | <author> | +40 −12 (code 30) | 2d | pass | re-review, 2 commits since you asked for changes |
+| 2 | acme/billing-api#6801 | … | … | +410 −90 (migration 60) | 5d | fail | hot spot: src/invoices/sync |
 ```
 
 - **Size**: total `+additions −deletions`, then the largest non-skim kinds in parentheses. Leave out `generated` and `lockfile` from the parentheses.
@@ -42,6 +42,6 @@ One table, then one line:
 - **CI**: `pass`, `fail`, `running` or `none`.
 - **Notes**: `re-review` with my last verdict and commits since; `team` if asked through a team; each hot spot's directory; `migration` if any migration file changed.
 
-Then: `Start with /vault:pr-brief <first PR>.` If more than 15 PRs are waiting, show the first 15 and say how many more there are.
+Then: `Start with /vault:pr-brief <owner/repo#n>.` If more than 15 PRs are waiting, show the first 15 and say how many more there are.
 
 Don't read any diffs here. The queue is meant to be fast.

@@ -6,7 +6,7 @@ export const AttemptEntry = Schema.Struct({
   count: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
 })
 
-/** `<state>/lens/attempts.json`. Keys are `repo#n`. */
+/** `<state>/lens/attempts.json`. Keys are `<owner>/<repo>#n`. */
 export const AttemptsFile = Schema.Record(Schema.String, AttemptEntry)
 
 /** One PR's rejection count. */

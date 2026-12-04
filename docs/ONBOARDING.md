@@ -24,18 +24,22 @@ In Claude Code:
 /plugin install vault@claude-mem
 ```
 
-Claude Code asks for two settings. The defaults are fine for most people:
-
-- **Vault folder**: where your notes live. Default `~/.claude/vault`.
-- **GitHub org**: leave it empty to read reviews from every repository you can see, or name one organization to stay inside it.
-
 Then restart Claude Code and run:
 
 ```
 /vault:setup
 ```
 
-Setup checks your tools and creates the vault. It asks whether Claude may read and write the vault without asking each time; say yes unless you want to approve every note and brief it saves. That's all memory needs.
+Setup checks your tools and creates the vault in `~/.claude/vault`. To keep your notes somewhere else, give the folder: `/vault:setup ~/notes`. It can be a folder of Markdown notes you already have; setup only adds the files that are missing and never changes one that's there. Run it again with another folder to switch.
+
+Setup tells you before it does anything you might not want:
+
+- If the folder is in iCloud Drive, Dropbox, Google Drive or OneDrive, even through a symlink, it warns you that your notes would sync to that account, and asks before going on.
+- It asks whether Claude may read and write the vault without asking each time. Say yes unless you want to approve every note and brief it saves.
+- If you set up a vault by hand before, with your own `vault-*.sh` hooks in `~/.claude/settings.json`, it lists them and asks whether to remove them. Keep both and every session is written up twice. It backs up `settings.json` first.
+- If you copied any of this plugin's commands into `~/.claude/skills` or `~/.claude/commands`, it lists them and asks whether to move them aside, so Claude doesn't pick an old copy.
+
+That's all memory needs.
 
 **Turn on the reviewer** if you review other people's PRs:
 
@@ -43,7 +47,7 @@ Setup checks your tools and creates the vault. It asks whether Claude may read a
 /vault:pr-setup
 ```
 
-It checks `gh`, `git` and Node, then reads your past reviews of other people's PRs so your reviewer starts out knowing your habits. By default that's the last 90 days. Give a number to change it: `/vault:pr-setup 365` reads a year, and `/vault:pr-setup 0` reads nothing, so your reviewer learns only from the reviews you post from now on. The import runs in the background, about a minute for every 20 PRs, and you can keep working.
+It checks `gh`, `git` and Node, then reads your past reviews of other people's PRs so your reviewer starts out knowing your habits. By default that's the last 90 days. Give a number to change it: `/vault:pr-setup 365` reads a year, and `/vault:pr-setup 0` reads nothing, so your reviewer learns only from the reviews you post from now on. The import runs in the background, about a minute for every 20 PRs, and you can keep working. Your reviewer reads reviews from every repository you can see; to stay inside one GitHub organization, name it: `/vault:pr-setup 90 acme`.
 
 ## Reviewing
 
@@ -97,7 +101,7 @@ Draft comments are short, one or two sentences with the problem and the fix, and
 
 A review you post with `/vault:pr-post` is read the moment it's posted. One you post on GitHub yourself is read the next time you start Claude Code (at most every 6 hours) or ask for a brief. It sorts your comments into rules you apply ("migrations need a down step"), decisions about the codebase ("no new v1 endpoints"), and one-offs it ignores. It also notes how each one ended: whether the author fixed it, or you let it go. Every brief after that checks the PR against these rules and decisions, and links the PR where you raised each one.
 
-Your rules for each repo are in `20-Projects/<repo>/review-lens.md` in your vault:
+Your rules for each repo are in `20-Projects/<owner>/<repo>/review-lens.md` in your vault:
 
 - A rule you've raised in two or more PRs goes under **What I check**. One you've raised once waits under **Candidates**.
 - A rule you keep letting go (the author pushes back and you concede) fades out. Rules don't fade just because time passed: a habit you had two years ago still counts. Older evidence only ranks a little lower.
@@ -111,7 +115,7 @@ The lens page shows your top rules. Every brief also gets every rule you've ever
 
 ```
 10-Daily/                      a note per day, linking that day's sessions
-20-Projects/<repo>/
+20-Projects/<owner>/<repo>/
   README.md                    what the project is, where it stands
   scopes/apps/web/README.md    in a monorepo: a note per app or lib you work on
   sessions/                    one log per Claude Code session
@@ -122,7 +126,7 @@ The lens page shows your top rules. Every brief also gets every rule you've ever
 MEMORY.md                      the standing facts every session starts with
 ```
 
-Your own work and your reviews of the same repo share one project folder, named after the GitHub repo. In a monorepo, both also share the note for each app or lib. When you start Claude Code inside an app's folder, that app's note is what the session starts with.
+Your own work and your reviews of the same repo share one project folder, named `<owner>/<repo>` after the GitHub owner and repo (or `_local/<name>` without a remote). In a monorepo, both also share the note for each app or lib. When you start Claude Code inside an app's folder, that app's note is what the session starts with.
 
 It's plain Markdown files in a folder. Any editor works. If you want to browse it and follow the `[[links]]` between notes, open the folder in an Obsidian-like notes app; you don't need one.
 

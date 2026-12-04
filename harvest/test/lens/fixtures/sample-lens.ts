@@ -23,7 +23,7 @@ export const PREVIOUS = [
  */
 export const sampleDocument = (): LensDocument => ({
   version: 1,
-  repo: "example-repo",
+  repo: "example-org/example-repo",
   updatedAt: TODAY,
   rules: [
     {

@@ -10,4 +10,4 @@ Use the vault as a live knowledge base, not only as the snapshot below:
 - Other sessions write to the vault while this one runs. Read a note again when it matters that it is current.
 - When the user tells you a durable fact about themselves or how they like to work, note it so the distiller keeps it.
 
-Layout: `10-Daily/` one note per day · `20-Projects/<repo>/` README, `scopes/<scope>/README.md`, `sessions/`, `decisions/`, `reviews/<repo>-pr-<n>.md`, `review-lens.md` · `30-Decisions/` cross-project decisions · `40-Atoms/` single-concept notes (`review-*.md` are review rules).
+Layout: `10-Daily/` one note per day · `20-Projects/<owner>/<repo>/` README, `scopes/<scope>/README.md`, `sessions/`, `decisions/`, `reviews/<owner>--<repo>-pr-<n>.md`, `review-lens.md` · `30-Decisions/` cross-project decisions · `40-Atoms/` single-concept notes (`review-*.md` are review rules).

@@ -104,6 +104,14 @@ describe("arguments", () => {
     expect(named.command.pr?.number).toBe(4)
   })
 
+  test("context accepts a bare pull number and sync does not", async () => {
+    const args = await Effect.runPromise(parseArgs(["context", "--pr", "12"]))
+    if (args.command._tag !== "context") throw new Error("expected context")
+    expect(args.command.pr).toEqual({ _tag: "bare", number: 12 })
+    expect(await tagOf(parseArgs(["--pr", "12"]))).toBe("BadArgumentsError")
+    expect(await tagOf(parseArgs(["context", "--pr", "01"]))).toBe("BadArgumentsError")
+  })
+
   test("rejects a bad date, a bad pull request, and a bad day count", async () => {
     expect(await tagOf(resolveSince({ sinceFlag: "yesterday", daysFlag: undefined, lastSyncedAt: undefined, nowMs: NOW }))).toBe("BadArgumentsError")
     expect(await tagOf(parseArgs(["--pr", "nope"]))).toBe("BadArgumentsError")

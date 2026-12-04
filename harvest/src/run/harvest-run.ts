@@ -17,6 +17,7 @@ import { VaultLogger } from "../log/vault-logger.ts"
 import { formatHarvestedAt } from "../note/format-harvested-at.ts"
 import { loadScrubber } from "../scrub/load-scrubber.ts"
 import { readReviewSync, writeReviewSync, type ReviewSync } from "../state/review-sync.ts"
+import { clearLensState } from "../state/clear-lens.ts"
 import { briefRescans } from "./brief-rescan.ts"
 import { processPr, type ProcessedPr } from "./process-pr.ts"
 import type { HarvestSummary } from "./harvest-summary.ts"
@@ -46,10 +47,10 @@ interface FoldCounts {
 }
 
 /**
- * True for `--pr` and for `context`. Those runs do not search or move the cursor.
+ * True for sync `--pr`. That run does not search or move the cursor.
  */
 function isSingle(config: HarvestConfig): boolean {
-  return config.command._tag === "sync" && config.command.pr !== undefined || config.command._tag === "context"
+  return config.command._tag === "sync" && config.command.pr !== undefined
 }
 
 /**
@@ -75,7 +76,7 @@ function collectRefs(
   retry: ReadonlyMap<string, number>,
   lastSyncedAt: string | undefined,
 ): Effect.Effect<readonly PrRef[], HarvestError, GithubClient | FileSystem.FileSystem | Path.Path | VaultLogger> {
-  const single = config.command._tag === "sync" ? config.command.pr : config.command._tag === "context" ? config.command.pr : undefined
+  const single = config.command._tag === "sync" ? config.command.pr : undefined
   if (single !== undefined) return Effect.succeed([single])
   return Effect.gen(function* () {
     const client = yield* GithubClient
@@ -127,7 +128,9 @@ function prepareHarvest(config: HarvestConfig): Effect.Effect<
     const client = yield* GithubClient
     const scrub = yield* loadScrubber(config.patternsPath)
     const nowMs = yield* Clock.currentTimeMillis
-    const stored = yield* readReviewSync(config.stateDir)
+    const loaded = yield* readReviewSync(config.stateDir)
+    if (loaded.resetLens) yield* clearLensState(config.stateDir)
+    const stored = loaded.sync
     const single = isSingle(config)
     const since = yield* sinceFor(config, stored, nowMs)
     const login = yield* client.viewerLogin()

@@ -6,18 +6,18 @@ import { BadArgumentsError } from "../errors/bad-arguments-error.ts"
 const ORG_NAME = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$/
 
 /**
- * Resolves the org. `--org ""` and an explicit empty `VAULT_GITHUB_ORG` both mean every repo.
- * An unset flag falls through to the env, then the plugin option, then the empty default.
+ * Resolves the org. `--org` wins even when empty, then `VAULT_GITHUB_ORG` even when empty,
+ * then `github_org` when that key is present in config.json, then empty.
  */
 export function resolveOrg(
   orgFlag: string | undefined,
   env: Readonly<Record<string, string | undefined>>,
+  savedOrg: string | undefined,
 ): string {
   if (orgFlag !== undefined) return orgFlag
-  const fromVault = env["VAULT_GITHUB_ORG"]
-  if (fromVault !== undefined) return fromVault
-  const fromPlugin = env["CLAUDE_PLUGIN_OPTION_GITHUB_ORG"]
-  if (fromPlugin !== undefined) return fromPlugin
+  const fromEnv = env["VAULT_GITHUB_ORG"]
+  if (fromEnv !== undefined) return fromEnv
+  if (savedOrg !== undefined) return savedOrg
   return DEFAULT_ORG
 }
 

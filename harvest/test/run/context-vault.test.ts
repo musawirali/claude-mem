@@ -54,8 +54,10 @@ describe("context memory.vaultDir", () => {
         )),
       ))
       expect(document.memory.vaultDir).toBe(realpathSync(real))
-      expect(document.memory.notePath).toBe("20-Projects/widget/reviews/widget-pr-12.md")
-      expect(document.memory.briefPath).toBe("20-Projects/widget/reviews/widget-pr-12-brief.md")
+      expect(document.memory.notePath).toBe("20-Projects/acme/widget/reviews/acme--widget-pr-12.md")
+      expect(document.memory.briefPath).toBe("20-Projects/acme/widget/reviews/acme--widget-pr-12-brief.md")
+      expect(document.memory.projectKey).toBe("acme/widget")
+      expect(document.memory.flatKey).toBe("acme--widget")
       expect(document.memory.lensPath).toBeNull()
       expect(document.code).toBeNull()
       expect(typeof document.codeError).toBe("string")

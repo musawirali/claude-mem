@@ -32,7 +32,7 @@ describe("renderNote", () => {
     const doc = buildHarvested(samplePull(), "ada", IGNORE, (text) => text)
     if (doc === null) throw new Error("sample pull has no activity")
     expect(renderHarvested(doc, false).includes("brief")).toBe(false)
-    expect(renderHarvested(doc, true).includes("[[widget-pr-12-brief|brief]]")).toBe(true)
+    expect(renderHarvested(doc, true).includes("[[acme--widget-pr-12-brief|brief]]")).toBe(true)
   })
 
   test("cuts a body at 4000 characters", () => {
